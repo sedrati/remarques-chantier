@@ -14,7 +14,7 @@ const S = {
   session: lire('rc_session', null),    // {id, ensemble, bloc, niveau, entreprise, debut}
   zone: { ensemble: null, bloc: null, niveau: null },
   draft: nouveauBrouillon(),
-  transcriptionServeur: false,
+  transcriptionServeur: lire('rc_transcr', false),   // transcription des enregistrements par le serveur (Gemini)
   filtreListe: 'session'
 };
 function nouveauBrouillon() { return { photos: [], obsAudio: [], actAudio: [], priorite: 'Normale' }; }
@@ -149,7 +149,7 @@ $('btn-login').addEventListener('click', async () => {
   try {
     const r = await api('login');
     S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role;
-    S.transcriptionServeur = !!r.transcription;
+    S.transcriptionServeur = !!r.transcription; ecrire('rc_transcr', S.transcriptionServeur);
     ecrire('rc_user', S.user);
     await chargerReferentiel();
     rendreReglages();
@@ -187,7 +187,7 @@ async function ping(bavard) {
   if (!S.user) return;
   try {
     const r = await api('ping');
-    S.transcriptionServeur = !!r.transcription;
+    S.transcriptionServeur = !!r.transcription; ecrire('rc_transcr', S.transcriptionServeur);
     if (r.utilisateur && (r.utilisateur.nom !== S.user.nom || r.utilisateur.role !== S.user.role)) {
       S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role; ecrire('rc_user', S.user); rendreReglages();
     }
@@ -507,11 +507,36 @@ async function demarrerEnregistrement(champ) {
   const mime = mimeAudio();
   const mr = new MediaRecorder(flux, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
   const ta = $(champ);
-  const r = { champ, mr, flux, morceaux: [], t0: Date.now(), ta, base: ta.value, finals: '', sess: '', arret: false, srMort: false };
+  const r = { champ, mr, flux, morceaux: [], t0: Date.now(), ta, base: ta.value, finals: '', sess: '', arret: false, srMort: false, niveauMax: 0 };
+  // Indicateur de niveau du micro (montre que le son est bien capté)
+  const piste = flux.getAudioTracks()[0];
+  r.micro = piste ? piste.label : '';
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    r.ac = new AC();
+    if (r.ac.state === 'suspended') r.ac.resume();
+    const an = r.ac.createAnalyser(); an.fftSize = 1024;
+    r.ac.createMediaStreamSource(flux).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const vu = el('div', { class: 'vu' }, el('i'), el('span', {}, r.micro ? 'Micro : ' + r.micro : ''));
+    $(champ + '-audios').prepend(vu);
+    r.vu = vu;
+    const boucle = () => {
+      if (r.arret) return;
+      an.getFloatTimeDomainData(buf);
+      let m = 0; for (let i = 0; i < buf.length; i++) m = Math.max(m, Math.abs(buf[i]));
+      r.niveauMax = Math.max(r.niveauMax, m);
+      vu.firstChild.style.width = Math.min(100, Math.round(m * 140)) + '%';
+      requestAnimationFrame(boucle);
+    };
+    boucle();
+  } catch (e) { r.niveauMax = 1; }
   mr.ondataavailable = e => { if (e.data && e.data.size) r.morceaux.push(e.data); };
   mr.start(1000);
 
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Si le serveur sait transcrire, on enregistre seulement la voix : la dictée du navigateur
+  // et l'enregistrement se disputent le micro sur beaucoup de téléphones.
+  const SR = S.transcriptionServeur ? null : (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (SR) {
     try {
       const sr = new SR();
@@ -531,9 +556,9 @@ async function demarrerEnregistrement(champ) {
       sr.onend = () => {
         r.finals = joindre(r.finals, r.sess); r.sess = '';
         if (r.arret) { if (r.finFin) r.finFin(); return; }
-        if (!r.srMort) { try { sr.start(); } catch (e) { r.srMort = true; } }
+        if (!r.srMort) { try { demarrerSR(sr, piste); } catch (e) { r.srMort = true; } }
       };
-      sr.start();
+      demarrerSR(sr, piste);
       r.sr = sr;
     } catch (e) { r.srMort = true; }
   } else r.srMort = true;
@@ -546,6 +571,14 @@ async function demarrerEnregistrement(champ) {
     btn.textContent = '⏹ ' + Math.floor(s / 60) + ':' + pad(s % 60);
   }, 500);
   btn.textContent = '⏹ 0:00';
+}
+
+// La dictée utilise le même flux micro que l'enregistrement quand le navigateur le permet (évite les conflits)
+function demarrerSR(sr, piste) {
+  if (piste && demarrerSR.piste !== false) {
+    try { sr.start(piste); demarrerSR.piste = true; return; } catch (e) { demarrerSR.piste = false; }
+  }
+  sr.start();
 }
 
 async function arreterEnregistrement() {
@@ -561,6 +594,12 @@ async function arreterEnregistrement() {
   r.finals = joindre(r.finals, r.sess);
   await new Promise(res => { r.mr.onstop = res; try { r.mr.stop(); } catch (e) { res(); } setTimeout(res, 2000); });
   r.flux.getTracks().forEach(t => t.stop());
+  if (r.vu) r.vu.remove();
+  if (r.ac) { try { r.ac.close(); } catch (e) { } }
+  if (r.niveauMax < 0.01 && (Date.now() - r.t0) > 1500) {
+    toast('Aucun son capté par le micro' + (r.micro ? ' « ' + r.micro + ' »' : '') +
+      '. Vérifiez le micro choisi (icône 🎤 de la barre d\'adresse) et le son de l\'ordinateur.', 7000);
+  }
 
   const blob = new Blob(r.morceaux, { type: (r.mr.mimeType || 'audio/webm') });
   const duree = Math.round((Date.now() - r.t0) / 1000);
@@ -570,15 +609,21 @@ async function arreterEnregistrement() {
     rendreAudios(r.champ);
   }
   // Aucun texte reconnu sur le téléphone : transcription par le serveur si disponible
-  if (!r.finals && blob.size > 0 && S.transcriptionServeur && navigator.onLine) {
-    const ph = r.ta.placeholder; r.ta.placeholder = 'Transcription en cours…';
-    try {
-      const j = await api('transcribe', { audio: { data: await blobVersB64(blob), mime: blob.type } });
-      if (j.texte) r.ta.value = joindre(r.ta.value, j.texte);
-    } catch (e) { toast('Transcription impossible : ' + e.message); }
-    r.ta.placeholder = ph;
+  if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur) {
+    if (!navigator.onLine) {
+      toast('Voix enregistrée. Hors ligne : le texte sera transcrit automatiquement à l\'envoi.', 4000);
+    } else {
+      const ph = r.ta.placeholder, avant = r.ta.value;
+      r.ta.value = ''; r.ta.placeholder = '⏳ Transcription en cours…'; r.ta.disabled = true;
+      try {
+        const j = await api('transcribe', { audio: { data: await blobVersB64(blob), mime: blob.type } });
+        r.ta.value = joindre(avant, j.texte || '');
+        if (!j.texte) toast('Aucune parole reconnue dans cet enregistrement');
+      } catch (e) { r.ta.value = avant; toast('Transcription impossible : ' + e.message, 4500); }
+      r.ta.disabled = false; r.ta.placeholder = ph;
+    }
   } else if (!r.finals && r.srMort && blob.size > 0) {
-    toast("Voix enregistrée. La dictée n'est pas disponible ici : utilisez le micro du clavier pour le texte.", 4500);
+    toast("Voix enregistrée, mais la dictée n'a pas fonctionné sur cet appareil. Demandez à l'administrateur d'activer la transcription (clé Gemini).", 5000);
   }
 }
 

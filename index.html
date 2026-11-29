@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2a44">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Remarques">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Remarques de coordination</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="title">Remarques de coordination</div>
+  <div id="net" class="pill"></div>
+</header>
+
+<main>
+
+  <!-- ============ RÉGLAGES / CONNEXION ============ -->
+  <section id="v-reglages" class="view">
+    <h2>Réglages</h2>
+    <div id="s-connexion">
+      <p class="muted">Connectez-vous une seule fois avec votre adresse email professionnelle. L'application s'ouvrira ensuite directement.</p>
+      <label>Votre adresse email
+        <input id="s-email" type="email" autocomplete="email" inputmode="email" autocapitalize="off" placeholder="prenom.nom@exemple.com">
+      </label>
+      <button id="btn-login" class="btn primary">Se connecter</button>
+    </div>
+    <div id="s-connecte" class="card" hidden>
+      <div id="s-ident"></div>
+      <div class="row wrap" style="margin-top:10px">
+        <button id="btn-s-test" class="btn small">Tester la connexion</button>
+        <button id="btn-refresh" class="btn small">Recharger les listes</button>
+        <button id="btn-logout" class="btn small">Changer d'utilisateur</button>
+      </div>
+    </div>
+    <p id="s-info" class="muted"></p>
+
+    <div id="admin" hidden>
+      <h2>Administration</h2>
+      <div class="card">
+        <div class="row between"><b>Utilisateurs</b><button id="btn-add-user" class="btn small">+ Ajouter</button></div>
+        <div id="adm-users" class="admlist"></div>
+      </div>
+      <div class="card">
+        <div class="row between"><b>Entreprises</b><button id="btn-add-ent" class="btn small">+ Ajouter</button></div>
+        <p class="muted small">Chaque ligne indique les lots et les zones d'une entreprise. Quand plusieurs lignes conviennent, la plus précise l'emporte (lot précis, puis bloc précis).</p>
+        <div id="adm-ents" class="admlist"></div>
+      </div>
+      <p class="muted small">Ces listes sont aussi modifiables directement dans les onglets « Utilisateurs » et « Entreprises » du Google Sheet.</p>
+    </div>
+
+    <div class="card help">
+      <b>Installer l'application sur le téléphone</b><br>
+      Android (Chrome) : menu ⋮ &gt; « Ajouter à l'écran d'accueil ».<br>
+      iPhone (Safari) : bouton Partager &gt; « Sur l'écran d'accueil ».<br><br>
+      <b>Sans connexion</b> : les observations sont conservées sur l'appareil et envoyées automatiquement au retour du réseau.
+      <span id="s-stockage"></span>
+    </div>
+  </section>
+
+  <!-- ============ CHOIX DE LA ZONE ============ -->
+  <section id="v-zone" class="view">
+    <h2>Nouvelle inspection</h2>
+    <div class="step">1. Ensemble</div>
+    <div id="z-ensembles" class="grid g2"></div>
+    <div id="z-blocs-wrap" hidden>
+      <div class="step">2. Bloc</div>
+      <div id="z-blocs" class="grid g4"></div>
+    </div>
+    <div class="step" id="z-niv-step">Niveau</div>
+    <div id="z-niveaux" class="chips"></div>
+    <div id="z-ent" class="card ent" hidden></div>
+    <button id="btn-start" class="btn primary big" disabled>Commencer l'inspection</button>
+  </section>
+
+  <!-- ============ SAISIE ============ -->
+  <section id="v-saisie" class="view">
+    <div class="zonebar">
+      <div>
+        <div id="c-zone" class="zone"></div>
+        <div id="c-ent" class="muted small"></div>
+      </div>
+      <button id="btn-zone" class="btn small">Changer de zone</button>
+    </div>
+    <div id="c-niveaux" class="chips scroll"></div>
+
+    <div class="card">
+      <label>Lot concerné (corps d'état)
+        <select id="c-lot"></select>
+      </label>
+      <label id="c-lot-autre-wrap" hidden>Préciser le lot
+        <input id="c-lot-autre" type="text" placeholder="Ex. plomberie, électricité, menuiserie alu">
+      </label>
+      <label>Entreprise / tâcheron
+        <input id="c-entreprise" type="text" list="dl-ent" placeholder="Entreprise concernée">
+      </label>
+      <div id="c-cands" class="chips"></div>
+      <button id="btn-tach" class="btn small" style="margin-top:8px">+ Nouveau tâcheron</button>
+      <datalist id="dl-ent"></datalist>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <b>Photos</b>
+        <div class="row">
+          <button id="btn-cam" class="btn primary">📷 Photo</button>
+          <button id="btn-gal" class="btn">Galerie</button>
+        </div>
+      </div>
+      <input id="f-cam" type="file" accept="image/*" capture="environment" hidden>
+      <input id="f-gal" type="file" accept="image/*" multiple hidden>
+      <div id="thumbs" class="thumbs"></div>
+    </div>
+
+    <div class="card">
+      <label>Localisation précise <span class="muted">(facultatif)</span>
+        <input id="loc" type="text" placeholder="Ex. appartement 12, cuisine / gaine technique">
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="row between"><b>Observation</b>
+        <button class="btn mic" data-field="obs">🎤 Dicter</button></div>
+      <textarea id="obs" rows="4" placeholder="Décrivez le constat (ou appuyez sur Dicter)"></textarea>
+      <div id="obs-audios" class="audios"></div>
+    </div>
+
+    <div class="card">
+      <div class="row between"><b>Action à faire</b>
+        <button class="btn mic" data-field="act">🎤 Dicter</button></div>
+      <textarea id="act" rows="3" placeholder="Ce qui doit être fait, par qui"></textarea>
+      <div id="act-audios" class="audios"></div>
+    </div>
+
+    <div class="card row between">
+      <b>Priorité</b>
+      <div class="seg" id="prio">
+        <button data-v="Normale" class="on">Normale</button>
+        <button data-v="Urgente">Urgente</button>
+      </div>
+    </div>
+
+    <button id="btn-save" class="btn primary big">Enregistrer l'observation</button>
+    <p id="c-count" class="muted center"></p>
+  </section>
+
+  <!-- ============ LISTE ============ -->
+  <section id="v-liste" class="view">
+    <div class="row between">
+      <h2>Observations</h2>
+      <button id="btn-sync" class="btn small">Synchroniser</button>
+    </div>
+    <div class="seg full" id="l-filtre">
+      <button data-v="session" class="on">Inspection en cours</button>
+      <button data-v="tout">Tout l'historique</button>
+    </div>
+    <div id="liste"></div>
+  </section>
+
+  <!-- ============ RAPPORT ============ -->
+  <section id="v-rapport" class="view">
+    <h2>Rapport PDF</h2>
+    <div class="card">
+      <div class="row">
+        <label class="f1">Du<input id="r-du" type="date"></label>
+        <label class="f1">Au <span class="muted">(facultatif)</span><input id="r-au" type="date"></label>
+      </div>
+      <div class="row wrap">
+        <button class="btn small" data-raccourci="jour">Aujourd'hui</button>
+        <button class="btn small" data-raccourci="hier">Hier</button>
+        <button class="btn small" data-raccourci="semaine">7 derniers jours</button>
+        <button class="btn small" data-raccourci="mois">Ce mois</button>
+      </div>
+    </div>
+    <div class="card">
+      <label>Ensemble<select id="r-ens"></select></label>
+      <label>Bloc<select id="r-bloc"></select></label>
+      <label>Lot<select id="r-lot"></select></label>
+      <label>Entreprise<select id="r-ent"></select></label>
+      <label>Observations<select id="r-statut">
+        <option value="">Toutes</option>
+        <option value="nonleve">Non levées seulement</option>
+      </select></label>
+      <label class="check"><input id="r-photos" type="checkbox" checked> Inclure les photos</label>
+    </div>
+    <button id="btn-pdf" class="btn primary big">Générer le rapport PDF</button>
+    <p id="r-prog" class="muted center"></p>
+    <div id="r-out" class="row center wrap"></div>
+  </section>
+
+</main>
+
+<nav id="nav">
+  <button data-v="v-saisie">📝<span>Saisie</span></button>
+  <button data-v="v-liste">📋<span>Liste</span><i id="badge" hidden></i></button>
+  <button data-v="v-rapport">📄<span>Rapport</span></button>
+  <button data-v="v-reglages">⚙️<span>Réglages</span></button>
+</nav>
+
+<div id="modal" hidden><div class="modal-box" id="modal-box"></div></div>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="report.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

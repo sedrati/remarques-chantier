@@ -10,9 +10,8 @@ const IS_ANDROID = /Android/i.test(navigator.userAgent);
 /* ------------------------------------------------------------------ */
 const S = {
   user: lire('rc_user', null),          // {email, nom, role, code}
-  ref: lire('rc_ref', { entreprises: [], utilisateurs: [] }),   // listes partagées (copie locale)
-  session: lire('rc_session', null),    // {id, ensemble, bloc, niveau, entreprise, debut}
-  zone: { ensemble: null, bloc: null, niveau: null },
+  ref: lire('rc_ref', { ouvrages: [], intervenants: [], utilisateurs: [] }),   // listes partagées (copie locale)
+  session: lire('rc_session', null),    // {id, ouvrage, niveau, selection:[nom|type], extras, debut}
   draft: nouveauBrouillon(),
   transcriptionServeur: lire('rc_transcr', false),   // transcription des enregistrements par le serveur (Gemini)
   filtreListe: 'session'
@@ -75,10 +74,6 @@ const pad = n => String(n).padStart(2, '0');
 const isoJour = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const frDateHeure = d => pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 const joindre = (...p) => p.map(x => (x || '').trim()).filter(Boolean).join(' ');
-function libelleZone(z) {
-  const e = CFG.ENSEMBLES[z.ensemble];
-  return [e ? e.libelle : '', z.bloc ? 'Bloc ' + z.bloc : ''].filter(Boolean).join(' · ');
-}
 function blobVersB64(b) {
   return new Promise((res, rej) => {
     const r = new FileReader();
@@ -127,7 +122,7 @@ function afficher(v) {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on',
     b.dataset.v === v || (v === 'v-zone' && b.dataset.v === 'v-saisie')));
   if (v === 'v-liste') rendreListe();
-  if (v === 'v-rapport') { const k = $('r-ent').value; initRapportEntreprises(); $('r-ent').value = k; }
+  if (v === 'v-rapport') initRapportListes();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => {
@@ -200,158 +195,78 @@ async function ping(bavard) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Listes partagées (entreprises, utilisateurs) — copie locale         */
+/* Listes partagées (ouvrages, intervenants, utilisateurs) — copie locale */
 /* ------------------------------------------------------------------ */
 async function chargerReferentiel(bavard) {
   if (!S.user || !navigator.onLine) return;
   try {
     const r = await api('config');
-    S.ref = { entreprises: r.entreprises || [], utilisateurs: r.utilisateurs || [] };
+    S.ref = { ouvrages: r.ouvrages || [], intervenants: r.intervenants || [], utilisateurs: r.utilisateurs || [] };
     ecrire('rc_ref', S.ref);
     if (r.utilisateur) { S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role; ecrire('rc_user', S.user); }
-    majListesEntreprises();
-    if (S.user.role === 'Admin') rendreAdmin();
-    rendreZone();
+    majListes();
   } catch (e) { if (bavard) throw e; }
 }
-const norm = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
-const CLE_ENS = {};
-Object.entries(CFG.ENSEMBLES).forEach(([k, e]) => { CLE_ENS[norm(k)] = k; CLE_ENS[norm(e.court)] = k; CLE_ENS[norm(e.libelle)] = k; });
-function lireLots(txt) {
-  txt = String(txt || '').trim();
-  if (!txt || txt === '*') return '*';
-  const set = new Set();
-  txt.split(';').forEach(t => {
-    const n = norm(t);
-    const l = CFG.LOTS.find(l => norm(l.code) === n || norm(l.libelle) === n);
-    if (l) set.add(l.code);
-  });
-  return set;
-}
-function lireZones(txt) {                 // '*' ou { TR1: true | Set(blocs), ... }
-  txt = String(txt || '').trim();
-  if (!txt || txt === '*') return '*';
-  const z = {};
-  txt.split(';').forEach(tok => {
-    tok = tok.trim(); if (!tok) return;
-    if (tok === '*') { z['*'] = true; return; }
-    const parts = tok.split(':'), k = CLE_ENS[norm(parts[0])];
-    if (!k) return;
-    if (!parts[1]) { z[k] = true; return; }
-    if (z[k] === true) return;
-    const set = z[k] instanceof Set ? z[k] : new Set();
-    parts[1].split(',').forEach(x => {
-      x = norm(x);
-      const m = x.match(/^([A-Z])\s*-\s*([A-Z])$/);
-      if (m) for (let c = m[1].charCodeAt(0); c <= m[2].charCodeAt(0); c++) set.add(String.fromCharCode(c));
-      else if (/^[A-Z]$/.test(x)) set.add(x);
-    });
-    z[k] = set;
-  });
-  return z['*'] ? '*' : z;
-}
-function compacter(lettres) {             // [A,B,C,E] -> "A-C,E"
-  const l = lettres.slice().sort(), out = [];
-  for (let i = 0; i < l.length;) {
-    let j = i;
-    while (j + 1 < l.length && l[j + 1].charCodeAt(0) === l[j].charCodeAt(0) + 1) j++;
-    out.push(j - i >= 2 ? l[i] + '-' + l[j] : l.slice(i, j + 1).join(','));
-    i = j + 1;
-  }
-  return out.join(',');
-}
-// Entreprises et tâcherons susceptibles d'intervenir sur un lot dans une zone, du plus précis au plus général
-function candidats(ens, bloc, lot) {
-  const out = [];
-  (S.ref.entreprises || []).forEach((e, i) => {
-    if (!e.actif) return;
-    const L = lireLots(e.lots), Z = lireZones(e.zones);
-    if (L !== '*' && !L.has(lot)) return;
-    let zs = 0;
-    if (Z !== '*') {
-      const r = Z[ens]; if (!r) return;
-      if (r instanceof Set) { if (!bloc || !r.has(bloc)) return; zs = 2; } else zs = 1;
-    }
-    out.push({ e, sc: (L === '*' ? 0 : 4) + zs, i });
-  });
-  out.sort((a, b) => (b.sc - a.sc) || ((a.e.type === 'Tâcheron') - (b.e.type === 'Tâcheron')) || (a.i - b.i));
-  const vus = new Set();
-  return out.filter(c => !vus.has(c.e.nom) && vus.add(c.e.nom)).map(c => c.e);
-}
-// Entreprise proposée par défaut : l'entreprise titulaire la plus précise
-function resoudreEntreprise(ens, bloc, lot) {
-  const c = candidats(ens, bloc, lot);
-  const tit = c.find(e => e.type !== 'Tâcheron');
-  return (tit || c[0] || {}).nom || '';
-}
-function ficheEntreprise(nom) { return (S.ref.entreprises || []).find(e => e.nom === norm(nom) || e.nom === nom); }
-function titulaireDe(nom) { const f = ficheEntreprise(nom); return f && f.type === 'Tâcheron' && f.rattache ? f.rattache : nom; }
-function nomsTitulaires() {
-  return Array.from(new Set((S.ref.entreprises || []).filter(e => e.actif && e.type !== 'Tâcheron').map(e => e.nom))).sort();
-}
-function nomsEntreprises() {
-  const n = (S.ref.entreprises || []).filter(e => e.actif).map(e => e.nom).concat(Object.values(lire('rc_entlot', {})));
-  return Array.from(new Set(n)).sort();
-}
-function majListesEntreprises() {
-  const dl = $('dl-ent'); dl.innerHTML = '';
-  nomsEntreprises().forEach(x => dl.append(el('option', { value: x })));
-  const k = $('r-ent').value; initRapportEntreprises(); $('r-ent').value = k;
+function majListes() {
+  rendreZone();
+  if (S.session) rendreSaisie();
+  initRapportListes();
   if (S.user && S.user.role === 'Admin') rendreAdmin();
 }
+const cleInt = i => i.nom + '|' + i.type;
+const estMO = i => /ma[iî]tre d.?ouvrage/i.test(i.type);
+function ouvrage(code) { return (S.ref.ouvrages || []).find(o => o.code === code) || { code, libelle: code, groupe: '', niveaux: false }; }
+function groupesOuvrages() {
+  const g = [];
+  (S.ref.ouvrages || []).forEach(o => {
+    let x = g.find(y => y.nom === o.groupe);
+    if (!x) g.push(x = { nom: o.groupe, ouvrages: [] });
+    x.ouvrages.push(o);
+  });
+  return g;
+}
+// Intervenants affectés à un ouvrage (le maître d'ouvrage en dernier)
+function intervenantsDe(code) {
+  return (S.ref.intervenants || []).filter(i => i.ouvrages.indexOf(code) >= 0)
+    .sort((a, b) => estMO(a) - estMO(b));
+}
+function intervenantParCle(k) { return (S.ref.intervenants || []).find(i => cleInt(i) === k) || (S.session && (S.session.extras || []).find(i => cleInt(i) === k)); }
+function nomsIntervenants() { return Array.from(new Set((S.ref.intervenants || []).map(i => i.nom))).sort(); }
 
 /* ------------------------------------------------------------------ */
-/* Choix de la zone                                                    */
+/* Choix de l'ouvrage                                                  */
 /* ------------------------------------------------------------------ */
 function rendreZone() {
-  const z = S.zone;
-  const ens = $('z-ensembles'); ens.innerHTML = '';
-  Object.entries(CFG.ENSEMBLES).forEach(([k, e]) => {
-    const sous = e.blocs ? 'Blocs ' + e.blocs[0] + ' à ' + e.blocs[e.blocs.length - 1] : (resoudreEntreprise(k, '', e.lotDefaut || 'GO') || '');
-    ens.append(el('button', {
-      class: 'tile' + (z.ensemble === k ? ' on' : ''),
-      onclick: () => { z.ensemble = k; z.bloc = null; if (!niveauxDe(k).includes(z.niveau)) z.niveau = null; rendreZone(); }
-    }, e.libelle, el('small', {}, sous)));
+  const box = $('z-groupes'); box.innerHTML = '';
+  const gr = groupesOuvrages();
+  $('z-vide').hidden = gr.length > 0;
+  const recents = lire('rc_recents', []);
+  gr.forEach(g => {
+    const lmax = Math.max.apply(null, g.ouvrages.map(o => o.libelle.replace(/^Bloc /, '').length));
+    const cls = lmax <= 3 ? 'g4' : lmax <= 13 ? 'g3' : 'g2';
+    const grille = el('div', { class: 'grid ' + cls });
+    g.ouvrages.forEach(o => {
+      const n = intervenantsDe(o.code).length;
+      grille.append(el('button', {
+        class: 'tile' + (recents[0] === o.code ? ' recent' : ''), onclick: () => demarrerInspection(o.code)
+      }, o.libelle.replace(/^Bloc /, ''), el('small', {}, n ? n + ' intervenant' + (n > 1 ? 's' : '') : 'à affecter')));
+    });
+    box.append(el('div', { class: 'ouvgrp' }, el('div', { class: 'step' }, g.nom), grille));
   });
-  const e = CFG.ENSEMBLES[z.ensemble];
-  $('z-blocs-wrap').hidden = !(e && e.blocs);
-  const bl = $('z-blocs'); bl.innerHTML = '';
-  if (e && e.blocs) e.blocs.forEach(b => bl.append(el('button', {
-    class: 'tile' + (z.bloc === b ? ' on' : ''),
-    onclick: () => { z.bloc = b; rendreZone(); }
-  }, b, el('small', {}, resoudreEntreprise(z.ensemble, b, 'GO') || '—'))));
-  $('z-niv-step').textContent = (e && e.blocs ? '3. ' : '2. ') + 'Niveau';
-  const nv = $('z-niveaux'); nv.innerHTML = '';
-  niveauxDe(z.ensemble).forEach(n => nv.append(el('button', {
-    class: 'chip' + (z.niveau === n ? ' on' : ''), onclick: () => { z.niveau = n; rendreZone(); }
-  }, n)));
-  const pret = z.ensemble && (!e.blocs || z.bloc) && z.niveau;
-  $('btn-start').disabled = !pret;
-  const ent = $('z-ent');
-  if (z.ensemble && (!e.blocs || z.bloc)) {
-    ent.hidden = false;
-    ent.innerHTML = '';
-    ent.append(el('b', {}, libelleZone(z)), el('br'));
-    if (e.blocs) ent.append('Gros œuvre, cloisons, enduits : ', el('b', {}, resoudreEntreprise(z.ensemble, z.bloc, 'GO') || 'à préciser'),
-      el('br'), 'Terrassements et assainissement généraux : ', el('b', {}, resoudreEntreprise(z.ensemble, z.bloc, 'TER') || 'à préciser'));
-    else ent.append('Entreprise : ', el('b', {}, resoudreEntreprise(z.ensemble, '', e.lotDefaut || 'GO') || 'à préciser'));
-  } else ent.hidden = true;
 }
-$('btn-start').addEventListener('click', () => {
-  const z = S.zone;
+function demarrerInspection(code) {
+  const o = ouvrage(code);
+  const ancien = S.session;
   S.session = {
-    id: uid(), ensemble: z.ensemble, bloc: z.bloc || '', niveau: z.niveau,
-    lot: CFG.ENSEMBLES[z.ensemble].lotDefaut || 'GO', lotAutre: '', debut: new Date().toISOString()
+    id: uid(), ouvrage: code, niveau: (o.niveaux && ancien && ancien.niveau) || '',
+    selection: [], extras: [], debut: new Date().toISOString()
   };
-  S.session.entreprise = entreprisePour(S.session, S.session.lot);
   ecrire('rc_session', S.session);
-  rendreSaisie();
-  afficher('v-saisie');
-  toast('Inspection démarrée : ' + libelleZone(S.session));
-});
+  const rec = lire('rc_recents', []).filter(x => x !== code); rec.unshift(code); ecrire('rc_recents', rec.slice(0, 5));
+  rendreSaisie(); afficher('v-saisie');
+}
 $('btn-zone').addEventListener('click', async () => {
   if (Rec.actif) await arreterEnregistrement();
-  if (S.session) S.zone = { ensemble: S.session.ensemble, bloc: S.session.bloc || null, niveau: S.session.niveau };
   S.session = null; ecrire('rc_session', null);
   rendreZone(); afficher('v-zone');
 });
@@ -361,100 +276,69 @@ $('btn-zone').addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 function rendreSaisie() {
   const s = S.session; if (!s) return;
-  $('c-zone').textContent = libelleZone(s);
-  $('c-ent').textContent = 'Inspecteur : ' + (S.user ? S.user.nom + ' (' + S.user.email + ')' : '');
-  const nv = $('c-niveaux'); nv.innerHTML = '';
-  niveauxDe(s.ensemble).forEach(n => nv.append(el('button', {
+  const o = ouvrage(s.ouvrage);
+  $('c-zone').textContent = o.libelle + (o.groupe && o.libelle.indexOf('Bloc') === 0 ? ' · ' + o.groupe : '');
+  $('c-ent').textContent = S.user ? S.user.nom + ' (' + S.user.email + ')' : '';
+  const nv = $('c-niveaux'); nv.innerHTML = ''; nv.hidden = !o.niveaux;
+  if (o.niveaux) CFG.NIVEAUX.forEach(n => nv.append(el('button', {
     class: 'chip' + (s.niveau === n ? ' on' : ''),
-    onclick: () => { s.niveau = n; ecrire('rc_session', s); rendreSaisie(); }
+    onclick: () => { s.niveau = s.niveau === n ? '' : n; ecrire('rc_session', s); rendreSaisie(); }
   }, n)));
-  $('c-lot').value = s.lot || '';
-  $('c-lot-autre-wrap').hidden = s.lot !== 'AUT';
-  $('c-lot-autre').value = s.lotAutre || '';
-  $('c-entreprise').value = s.entreprise || '';
-  rendreCandidats();
+  rendreIntervenants();
   rendrePhotos(); rendreAudios('obs'); rendreAudios('act');
   document.querySelectorAll('#prio button').forEach(b => b.classList.toggle('on', b.dataset.v === S.draft.priorite));
   const n = lire('rc_hist', []).filter(h => h.session === s.id).length;
-  $('c-count').textContent = n ? n + ' observation(s) dans cette inspection' : '';
+  $('c-count').textContent = n ? n + ' observation(s) sur cet ouvrage dans cette inspection' : '';
 }
-// Liste déroulante des lots, regroupés par famille
-function remplirLots(sel, valeurDe, avecTous) {
-  sel.innerHTML = '';
-  if (avecTous) sel.append(el('option', { value: '' }, 'Tous'));
-  const groupes = {};
-  CFG.LOTS.forEach(l => {
-    if (!groupes[l.groupe]) { groupes[l.groupe] = el('optgroup', { label: l.groupe }); sel.append(groupes[l.groupe]); }
-    groupes[l.groupe].append(el('option', { value: valeurDe(l) }, l.libelle));
+function rendreIntervenants() {
+  const s = S.session, box = $('c-interv'); box.innerHTML = '';
+  const liste = intervenantsDe(s.ouvrage).concat((s.extras || []).filter(x => !intervenantsDe(s.ouvrage).some(i => cleInt(i) === cleInt(x))));
+  if (!liste.length) box.append(el('div', { class: 'muted small' }, 'Aucun intervenant affecté à cet ouvrage : utilisez « Autres intervenants ».'));
+  liste.forEach(i => {
+    const k = cleInt(i), on = s.selection.indexOf(k) >= 0;
+    box.append(el('button', {
+      class: 'ichip' + (on ? ' on' : '') + (estMO(i) ? ' mo' : ''), type: 'button',
+      onclick: () => {
+        if (on) s.selection = s.selection.filter(x => x !== k); else s.selection.push(k);
+        ecrire('rc_session', s); rendreIntervenants();
+      }
+    }, el('b', {}, i.nom), el('span', {}, i.type)));
   });
+  const n = s.selection.length;
+  $('c-nsel').hidden = !n; $('c-nsel').textContent = n + ' sélectionné' + (n > 1 ? 's' : '');
 }
-remplirLots($('c-lot'), l => l.code, false);
-// Entreprise proposée : liste partagée des entreprises, sinon dernière entreprise saisie sur cet appareil pour ce lot
-function entreprisePour(s, lot) {
-  const auto = resoudreEntreprise(s.ensemble, s.bloc, lot);
-  if (auto) return auto;
-  const memo = lire('rc_entlot', {});
-  return memo[s.ensemble + '|' + lot] || memo[lot] || '';
-}
-$('c-lot').addEventListener('change', e => {
+// Choisir un intervenant non affecté à cet ouvrage
+$('btn-autres').addEventListener('click', () => {
   const s = S.session; if (!s) return;
-  s.lot = e.target.value; s.entreprise = entreprisePour(s, s.lot);
-  ecrire('rc_session', s); rendreSaisie();
-  if (s.lot === 'AUT') $('c-lot-autre').focus();
-  else if (!s.entreprise) $('c-entreprise').focus();
+  const deja = new Set(intervenantsDe(s.ouvrage).map(cleInt));
+  const autres = (S.ref.intervenants || []).filter(i => !deja.has(cleInt(i)));
+  const rech = el('input', { type: 'text', class: 'search', placeholder: 'Rechercher un nom ou un type…' });
+  const zone = el('div', { class: 'modal-list ilist' });
+  const rendre = () => {
+    zone.innerHTML = '';
+    const q = norm(rech.value);
+    autres.filter(i => !q || norm(i.nom + ' ' + i.type).indexOf(q) >= 0).forEach(i => zone.append(el('button', {
+      class: 'ichip' + (s.selection.indexOf(cleInt(i)) >= 0 ? ' on' : ''), type: 'button',
+      onclick: () => {
+        const k = cleInt(i);
+        if (!(s.extras || []).some(x => cleInt(x) === k)) (s.extras = s.extras || []).push({ nom: i.nom, type: i.type });
+        if (s.selection.indexOf(k) < 0) s.selection.push(k);
+        ecrire('rc_session', s); rendreIntervenants(); fermerModal();
+      }
+    }, el('b', {}, i.nom), el('span', {}, i.type))));
+    if (!zone.children.length) zone.append(el('p', { class: 'muted small' }, 'Aucun résultat. Utilisez « + Nouvel intervenant ».'));
+  };
+  rech.addEventListener('input', rendre); rendre();
+  ouvrirModal(el('h3', {}, 'Autres intervenants'), rech, zone,
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Fermer')));
 });
-$('c-entreprise').addEventListener('input', e => { if (S.session) { S.session.entreprise = e.target.value; ecrire('rc_session', S.session); rendreCandidats(); } });
-function rendreCandidats() {
-  const s = S.session, box = $('c-cands'); box.innerHTML = '';
-  if (!s) return;
-  const actuel = norm($('c-entreprise').value);
-  const liste = candidats(s.ensemble, s.bloc, s.lot);
-  if (liste.length < 2 && !(liste.length === 1 && norm(liste[0].nom) !== actuel)) return;
-  liste.forEach(e => box.append(el('button', {
-    class: 'chip' + (norm(e.nom) === actuel ? ' on' : ''), type: 'button',
-    onclick: () => { s.entreprise = e.nom; ecrire('rc_session', s); $('c-entreprise').value = e.nom; rendreCandidats(); }
-  }, e.type === 'Tâcheron' ? e.nom + ' (' + (e.rattache || '?') + ')' : e.nom)));
-}
-// Ajout rapide d'un tâcheron sur le chantier
-$('btn-tach').addEventListener('click', () => {
-  const s = S.session; if (!s) return;
-  const lotLib = libelleLot(s) || 'ce lot';
-  const nom = el('input', { type: 'text', placeholder: 'Nom du tâcheron', autocapitalize: 'characters' });
-  const tit = el('select', {}, ...nomsTitulaires().map(n => el('option', { value: n }, n)));
-  tit.value = resoudreEntreprise(s.ensemble, s.bloc, s.lot) || tit.value;
-  const ens = CFG.ENSEMBLES[s.ensemble];
-  const portee = el('select', {},
-    s.bloc ? el('option', { value: 'bloc' }, 'Bloc ' + s.bloc + ' seulement') : null,
-    el('option', { value: 'ens' }, ens.libelle + (s.bloc ? ' (tous les blocs)' : '')),
-    el('option', { value: 'tout' }, 'Tout le chantier'));
-  const seulLot = el('input', { type: 'checkbox' }); seulLot.checked = s.lot !== 'AUT';
-  const ok = el('button', { class: 'btn primary', onclick: async () => {
-    if (!nom.value.trim()) return toast('Indiquez le nom du tâcheron');
-    if (!tit.value) return toast("Indiquez l'entreprise titulaire");
-    ok.disabled = true;
-    const zones = portee.value === 'bloc' ? s.ensemble + ':' + s.bloc : portee.value === 'ens' ? s.ensemble : '*';
-    try {
-      const r = await api('add_tacheron', { tacheron: { nom: nom.value, rattache: tit.value, lots: seulLot.checked && s.lot !== 'AUT' ? s.lot : '*', zones } });
-      S.ref.entreprises = r.entreprises; ecrire('rc_ref', S.ref);
-      s.entreprise = nom.value.trim().toUpperCase(); ecrire('rc_session', s);
-      majListesEntreprises(); fermerModal(); rendreSaisie(); toast('Tâcheron ajouté');
-    } catch (e) { toast(navigator.onLine ? e.message : 'Ajout impossible hors ligne : saisissez le nom directement dans le champ Entreprise', 4500); ok.disabled = false; }
-  } }, 'Ajouter');
-  ouvrirModal(el('h3', {}, 'Nouveau tâcheron'),
-    el('label', {}, 'Nom', nom), el('label', {}, 'Travaille pour (entreprise titulaire)', tit),
-    el('label', {}, 'Intervient sur', portee),
-    el('label', { class: 'cbx' }, seulLot, 'Uniquement pour le lot : ' + lotLib),
-    el('p', { class: 'muted small' }, "Le tâcheron sera proposé sur l'écran de saisie. Un administrateur peut ensuite le modifier."),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), ok));
-});
-$('c-lot-autre').addEventListener('input', e => { if (S.session) { S.session.lotAutre = e.target.value; ecrire('rc_session', S.session); } });
-function niveauxDe(ens) { const e = CFG.ENSEMBLES[ens]; return (e && e.niveaux) || CFG.NIVEAUX; }
-function libelleLot(s) {
-  if (s.lot === 'AUT') return 'Autre' + (s.lotAutre && s.lotAutre.trim() ? ' : ' + s.lotAutre.trim() : '');
-  return (CFG.LOTS.find(l => l.code === s.lot) || {}).libelle || '';
-}
+// Nouvel intervenant ajouté depuis le chantier
+$('btn-new-int').addEventListener('click', () => formIntervenant(null, true));
+const norm = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
+
 document.querySelectorAll('#prio button').forEach(b => b.addEventListener('click', () => {
-  S.draft.priorite = b.dataset.v; rendreSaisie();
+  S.draft.priorite = b.dataset.v;
+  document.querySelectorAll('#prio button').forEach(x => x.classList.toggle('on', x === b));
 }));
 
 // Photos
@@ -639,23 +523,17 @@ function rendreAudios(champ) {
 /* ------------------------------------------------------------------ */
 $('btn-save').addEventListener('click', async () => {
   if (Rec.actif) await arreterEnregistrement();
-  const s = S.session, d = S.draft;
+  const s = S.session, d = S.draft, o = ouvrage(s.ouvrage);
   const obs = $('obs').value.trim(), act = $('act').value.trim();
   if (!obs && !d.photos.length && !d.obsAudio.length) return toast('Ajoutez au moins une photo, un texte ou un enregistrement vocal');
-  const entreprise = $('c-entreprise').value.trim();
-  if (!entreprise) { $('c-entreprise').focus(); return toast("Précisez l'entreprise concernée"); }
-  if (s.lot !== 'AUT' && !resoudreEntreprise(s.ensemble, s.bloc, s.lot)) {
-    const memo = lire('rc_entlot', {});
-    memo[s.ensemble + '|' + s.lot] = entreprise; memo[s.lot] = entreprise;
-    ecrire('rc_entlot', memo);
-  }
-  const dl = $('dl-ent');
-  if (![...dl.options].some(o => o.value === entreprise)) dl.append(el('option', { value: entreprise }));
+  const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type }));
+  if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
   const maintenant = new Date();
   const rec = {
     id: uid(), horodatage: maintenant.toISOString(), session: s.id,
-    inspecteur: S.user.nom, email: S.user.email, ensemble: CFG.ENSEMBLES[s.ensemble].court, bloc: s.bloc || '',
-    entreprise: entreprise, titulaire: titulaireDe(entreprise), lot: libelleLot(s), niveau: s.niveau, localisation: $('loc').value.trim(),
+    inspecteur: S.user.nom, email: S.user.email,
+    ouvrage: o.code, ouvrageLib: o.libelle, groupe: o.groupe, niveau: s.niveau || '',
+    intervenants, localisation: $('loc').value.trim(),
     observation: obs, action: act, priorite: d.priorite,
     photos: d.photos.map(p => ({ full: p.full, mini: p.mini })),
     obsAudio: d.obsAudio.map(a => ({ blob: a.blob, mime: a.mime, duree: a.duree })),
@@ -666,7 +544,8 @@ $('btn-save').addEventListener('click', async () => {
 
   const hist = lire('rc_hist', []);
   hist.push({
-    id: rec.id, t: rec.horodatage, session: s.id, zone: libelleZone(s), niveau: s.niveau, entreprise: entreprise + (titulaireDe(entreprise) !== entreprise ? ' (' + titulaireDe(entreprise) + ')' : ''), lot: libelleLot(s),
+    id: rec.id, t: rec.horodatage, session: s.id, zone: o.libelle + (s.niveau ? ' · ' + s.niveau : ''),
+    interv: intervenants.map(i => i.nom).join(', '),
     obs: obs || (d.obsAudio.length ? '(message vocal)' : '(photo)'), act, prio: d.priorite,
     nPhotos: d.photos.length, statut: 'attente'
   });
@@ -743,8 +622,7 @@ function rendreListe() {
   hist.forEach(h => l.append(el('div', { class: 'item ' + h.statut },
     el('div', { class: 'h' }, el('span', {}, frDateHeure(new Date(h.t))),
       el('span', {}, h.statut === 'ok' ? '✓ envoyée' : '⏳ en attente')),
-    el('div', { class: 'z' }, h.zone + ' · ' + h.niveau + ' — ' + h.entreprise),
-    h.lot ? el('div', { class: 'muted small' }, h.lot) : null,
+    el('div', { class: 'z' }, (h.zone || '') + (h.interv ? ' — ' + h.interv : (h.entreprise ? ' — ' + h.entreprise : ''))),
     h.prio === 'Urgente' ? el('div', { class: 'u' }, 'URGENT') : null,
     el('div', {}, h.obs),
     h.act ? el('div', { class: 'muted' }, '→ ' + h.act) : null,
@@ -755,29 +633,24 @@ function rendreListe() {
 /* Rapport PDF                                                         */
 /* ------------------------------------------------------------------ */
 function initRapport() {
-  const auj = isoJour(new Date());
-  $('r-du').value = auj; $('r-au').value = '';
-  const ens = $('r-ens'); ens.innerHTML = '';
-  ens.append(el('option', { value: '' }, 'Tous'));
-  Object.values(CFG.ENSEMBLES).forEach(e => ens.append(el('option', { value: e.court }, e.libelle)));
-  const lot = $('r-lot');
-  remplirLots(lot, l => (l.code === 'AUT' ? 'Autre' : l.libelle), true);
-  initRapportEntreprises();
-  majBlocsRapport();
+  $('r-du').value = isoJour(new Date()); $('r-au').value = '';
+  initRapportListes();
 }
-function initRapportEntreprises() {
-  const ent = $('r-ent'); ent.innerHTML = '';
-  ent.append(el('option', { value: '' }, 'Toutes'));
-  nomsEntreprises().forEach(x => ent.append(el('option', { value: x }, x)));
+function initRapportListes() {
+  const so = $('r-ouv'), kOuv = so.value; so.innerHTML = '';
+  so.append(el('option', { value: '' }, 'Tous les ouvrages'));
+  groupesOuvrages().forEach(g => {
+    const og = el('optgroup', { label: g.nom });
+    if (g.ouvrages.length > 1) og.append(el('option', { value: 'G:' + g.nom }, 'Tout : ' + g.nom));
+    g.ouvrages.forEach(o => og.append(el('option', { value: o.code }, o.libelle)));
+    so.append(og);
+  });
+  so.value = kOuv;
+  const si = $('r-int'), kInt = si.value; si.innerHTML = '';
+  si.append(el('option', { value: '' }, 'Tous les intervenants'));
+  nomsIntervenants().forEach(n => si.append(el('option', { value: n }, n)));
+  si.value = kInt;
 }
-function majBlocsRapport() {
-  const e = Object.values(CFG.ENSEMBLES).find(x => x.court === $('r-ens').value);
-  const sb = $('r-bloc'); sb.innerHTML = '';
-  sb.append(el('option', { value: '' }, 'Tous'));
-  (e ? (e.blocs || []) : []).forEach(b => sb.append(el('option', { value: b }, 'Bloc ' + b)));
-  sb.disabled = !(e && e.blocs);
-}
-$('r-ens').addEventListener('change', majBlocsRapport);
 document.querySelectorAll('[data-raccourci]').forEach(b => b.addEventListener('click', () => {
   const d = new Date(), k = b.dataset.raccourci;
   let du = new Date(d), au = new Date(d);
@@ -799,10 +672,14 @@ $('btn-pdf').addEventListener('click', async () => {
     const nAtt = await Q.count();
     if (nAtt) { prog.textContent = 'Envoi des observations en attente…'; await synchroniser(); }
     prog.textContent = 'Lecture des observations…';
-    const filtres = { ensemble: $('r-ens').value, bloc: $('r-bloc').disabled ? '' : $('r-bloc').value, entreprise: $('r-ent').value, lot: $('r-lot').value, statut: $('r-statut').value };
+    const filtres = { ouvrage: $('r-ouv').value, intervenant: $('r-int').value, statut: $('r-statut').value };
     const r = await api('report', Object.assign({ du, au }, filtres));
-    const obs = r.observations;
+    let obs = r.observations;
     if (!obs.length) { prog.textContent = ''; return toast('Aucune observation sur cette période avec ces filtres'); }
+    const tri = $('r-tri').value;
+    const rang = {}; (S.ref.ouvrages || []).forEach((o, i) => { rang[o.libelle] = i; });
+    if (tri === 'ouvrage') obs = obs.slice().sort((a, b) => ((rang[a.ouvrage] ?? 999) - (rang[b.ouvrage] ?? 999)) || a.t - b.t);
+    if (tri === 'intervenant') obs = obs.slice().sort((a, b) => String(a.noms[0] || '').localeCompare(String(b.noms[0] || '')) || a.t - b.t);
 
     const images = {};
     if ($('r-photos').checked) {
@@ -814,14 +691,17 @@ $('btn-pdf').addEventListener('click', async () => {
     }
     prog.textContent = 'Mise en page du PDF…';
     await new Promise(res => setTimeout(res, 30));
+    const libOuv = $('r-ouv').selectedOptions[0] ? $('r-ouv').selectedOptions[0].textContent : '';
     const doc = window.construireRapport(window.jspdf.jsPDF, obs, images, {
       chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom,
       filtres: {
-        ensemble: filtres.ensemble ? (Object.values(CFG.ENSEMBLES).find(e => e.court === filtres.ensemble) || {}).libelle : '',
-        bloc: filtres.bloc, lot: filtres.lot, entreprise: filtres.entreprise, statut: filtres.statut === 'nonleve' ? 'Non levées' : ''
+        ouvrage: filtres.ouvrage ? libOuv.replace(/^Tout : /, '') : '', intervenant: filtres.intervenant,
+        statut: filtres.statut === 'nonleve' ? 'Non levées' : '',
+        tri: { date: 'par date', ouvrage: 'par ouvrage', intervenant: 'par intervenant' }[tri]
       }
     });
-    const nom = 'Remarques_' + du + (au !== du ? '_au_' + au : '') + '.pdf';
+    const suffixe = (filtres.intervenant ? '_' + filtres.intervenant : '') + (filtres.ouvrage ? '_' + libOuv.replace(/^Tout : /, '') : '');
+    const nom = ('Remarques_' + du + (au !== du ? '_au_' + au : '') + suffixe).replace(/[^\w\-]+/g, '_') + '.pdf';
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     prog.textContent = obs.length + ' observation(s) — ' + doc.internal.getNumberOfPages() + ' page(s)';
@@ -839,27 +719,23 @@ $('btn-pdf').addEventListener('click', async () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Administration : utilisateurs et entreprises                        */
+/* Administration : utilisateurs et intervenants                       */
 /* ------------------------------------------------------------------ */
 function ouvrirModal(...contenu) {
-  const box = $('modal-box'); box.innerHTML = ''; box.append(...contenu);
+  const box = $('modal-box'); box.innerHTML = ''; box.append(...contenu.filter(Boolean));
   $('modal').hidden = false;
 }
 function fermerModal() { $('modal').hidden = true; $('modal-box').innerHTML = ''; }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') fermerModal(); });
 
-function libelleLots(txt) {
-  const L = lireLots(txt);
-  if (L === '*') return 'Tous les lots';
-  return [...L].map(c => (CFG.LOTS.find(l => l.code === c) || {}).libelle || c).join(', ') || '—';
-}
-function libelleZones(txt) {
-  const Z = lireZones(txt);
-  if (Z === '*') return 'Tout le chantier';
-  return Object.keys(CFG.ENSEMBLES).filter(k => Z[k]).map(k => {
-    const e = CFG.ENSEMBLES[k];
-    return Z[k] === true ? e.libelle : e.libelle + ' blocs ' + compacter([...Z[k]]);
-  }).join(' ; ') || '—';
+function resumeOuvrages(codes) {
+  if (!codes.length) return 'Aucun ouvrage';
+  return groupesOuvrages().map(g => {
+    const pris = g.ouvrages.filter(o => codes.indexOf(o.code) >= 0);
+    if (!pris.length) return '';
+    if (pris.length === g.ouvrages.length && g.ouvrages.length > 1) return g.nom + ' (tout)';
+    return pris.map(o => o.libelle).join(', ');
+  }).filter(Boolean).join(' ; ');
 }
 
 function rendreAdmin() {
@@ -869,12 +745,11 @@ function rendreAdmin() {
     el('span', { class: 'tag' + (u.role === 'Admin' ? ' admin' : '') }, u.role))));
   if (!(S.ref.utilisateurs || []).length) lu.append(el('p', { class: 'muted small' }, 'Appuyez sur « Recharger les listes ».'));
   const le = $('adm-ents'); le.innerHTML = '';
-  (S.ref.entreprises || []).forEach(e => le.append(el('div', { class: 'ar' + (e.actif ? '' : ' inactif'), onclick: () => formEntreprise(e) },
-    el('div', {}, el('div', { class: 't' }, e.nom), el('div', { class: 'd' }, libelleLots(e.lots)), el('div', { class: 'd' }, libelleZones(e.zones) + (e.actif ? '' : ' — désactivée'))),
-    el('span', { class: 'tag' + (e.type === 'Tâcheron' ? '' : ' admin') }, e.type === 'Tâcheron' ? 'Tâcheron → ' + (e.rattache || '?') : 'Titulaire'))));
+  (S.ref.intervenants || []).forEach(i => le.append(el('div', { class: 'ar', onclick: () => formIntervenant(i, false) },
+    el('div', {}, el('div', { class: 't' }, i.nom), el('div', { class: 'd' }, i.type), el('div', { class: 'd' }, resumeOuvrages(i.ouvrages))))));
 }
 $('btn-add-user').addEventListener('click', () => formUtilisateur(null));
-$('btn-add-ent').addEventListener('click', () => formEntreprise(null));
+$('btn-add-ent').addEventListener('click', () => formIntervenant(null, false));
 
 function formUtilisateur(u) {
   const email = el('input', { type: 'email', value: u ? u.email : '', placeholder: 'email@exemple.com', autocapitalize: 'off' });
@@ -897,105 +772,68 @@ function formUtilisateur(u) {
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), ok));
 }
 
-function formEntreprise(e) {
-  const nom = el('input', { type: 'text', value: e ? e.nom : '', placeholder: 'Nom de l\'entreprise', autocapitalize: 'characters' });
-  const rem = el('input', { type: 'text', value: e ? e.remarque : '', placeholder: 'Ex. sous-traitant plomberie TR2' });
-  const type = el('select', {}, el('option', { value: 'Entreprise' }, 'Entreprise titulaire'), el('option', { value: 'Tâcheron' }, 'Tâcheron'));
-  type.value = e ? e.type : 'Entreprise';
-  const ratt = el('select', {}, el('option', { value: '' }, '—'), ...nomsTitulaires().map(n => el('option', { value: n }, n)));
-  ratt.value = e ? e.rattache : '';
-  const rattWrap = el('label', {}, 'Travaille pour (entreprise titulaire)', ratt);
-  const majType = () => { rattWrap.hidden = type.value !== 'Tâcheron'; };
-  type.addEventListener('change', majType); majType();
-  const actif = el('input', { type: 'checkbox' }); actif.checked = e ? e.actif : true;
-
-  // Lots
-  const L0 = lireLots(e ? e.lots : '*');
-  const tousLots = el('input', { type: 'checkbox' }); tousLots.checked = L0 === '*';
-  const cLots = {};
-  const boiteLots = el('div', {});
-  const groupes = {};
-  CFG.LOTS.forEach(l => {
-    if (!groupes[l.groupe]) { groupes[l.groupe] = el('div', {}, el('div', { class: 'grp' }, l.groupe)); boiteLots.append(groupes[l.groupe]); }
-    const c = el('input', { type: 'checkbox' }); c.checked = L0 !== '*' && L0.has(l.code); cLots[l.code] = c;
-    groupes[l.groupe].append(el('label', { class: 'cbx' }, c, l.libelle));
-  });
-  const majLots = () => { boiteLots.hidden = tousLots.checked; };
-  tousLots.addEventListener('change', majLots); majLots();
-
-  // Zones
-  const Z0 = lireZones(e ? e.zones : '*');
-  const toutChantier = el('input', { type: 'checkbox' }); toutChantier.checked = Z0 === '*';
-  const boiteZones = el('div', {});
-  const etat = {};   // k -> {cb, blocs: {b: bouton}}
-  Object.entries(CFG.ENSEMBLES).forEach(([k, ens]) => {
-    const cb = el('input', { type: 'checkbox' });
-    const v = Z0 === '*' ? null : Z0[k];
-    cb.checked = v === true || (v instanceof Set && v.size > 0);
-    etat[k] = { cb, blocs: {} };
-    const ligne = el('div', {}, el('label', { class: 'cbx' }, cb, el('b', {}, ens.libelle)));
-    if (ens.blocs) {
-      const chips = el('div', { class: 'chips', style: 'margin:2px 0 8px 30px' });
-      ens.blocs.forEach(b => {
-        const on = v === true || (v instanceof Set && v.has(b));
-        const bt = el('button', { class: 'chip' + (on ? ' on' : ''), type: 'button',
-          onclick: () => { bt.classList.toggle('on'); cb.checked = Object.values(etat[k].blocs).some(x => x.classList.contains('on')); } }, b);
-        etat[k].blocs[b] = bt; chips.append(bt);
-      });
-      cb.addEventListener('change', () => Object.values(etat[k].blocs).forEach(x => x.classList.toggle('on', cb.checked)));
-      ligne.append(chips);
-    }
-    boiteZones.append(ligne);
-  });
-  const majZones = () => { boiteZones.hidden = toutChantier.checked; };
-  toutChantier.addEventListener('change', majZones); majZones();
-
-  const lotsTexte = () => tousLots.checked ? '*' : CFG.LOTS.filter(l => cLots[l.code].checked).map(l => l.code).join('; ');
-  const zonesTexte = () => {
-    if (toutChantier.checked) return '*';
-    const parts = [];
-    Object.entries(CFG.ENSEMBLES).forEach(([k, ens]) => {
-      if (!etat[k].cb.checked) return;
-      if (!ens.blocs) { parts.push(k); return; }
-      const sel = ens.blocs.filter(b => etat[k].blocs[b].classList.contains('on'));
-      if (sel.length === ens.blocs.length) parts.push(k);
-      else if (sel.length) parts.push(k + ':' + compacter(sel));
+// Fiche intervenant : nom, type d'intervention, ouvrages concernés (cases à cocher par groupe)
+// depuisChantier = ajout rapide par un inspecteur (pré-coche l'ouvrage en cours et le sélectionne)
+function formIntervenant(i, depuisChantier) {
+  const s = S.session;
+  const nom = el('input', { type: 'text', value: i ? i.nom : '', placeholder: "Nom de l'intervenant", autocapitalize: 'characters', list: 'dl-noms' });
+  const dlNoms = el('datalist', { id: 'dl-noms' }, ...nomsIntervenants().map(n => el('option', { value: n })));
+  const types = Array.from(new Set((S.ref.intervenants || []).map(x => x.type))).sort();
+  const type = el('input', { type: 'text', value: i ? i.type : '', placeholder: 'Ex. Plombiers, Carrelage, Electricien', list: 'dl-types' });
+  const dlTypes = el('datalist', { id: 'dl-types' }, ...types.map(t => el('option', { value: t })));
+  const coches = {};
+  const sel = new Set(i ? i.ouvrages : (depuisChantier && s ? [s.ouvrage] : []));
+  const boite = el('div', {});
+  groupesOuvrages().forEach(g => {
+    const tout = el('input', { type: 'checkbox' });
+    const chips = el('div', { class: 'chips', style: 'margin:4px 0 10px' });
+    const maj = () => { tout.checked = g.ouvrages.every(o => coches[o.code].classList.contains('on')); };
+    g.ouvrages.forEach(o => {
+      const b = el('button', { type: 'button', class: 'chip' + (sel.has(o.code) ? ' on' : ''), onclick: () => { b.classList.toggle('on'); maj(); } },
+        o.libelle.replace(/^Bloc /, ''));
+      coches[o.code] = b; chips.append(b);
     });
-    return parts.join('; ');
-  };
+    tout.addEventListener('change', () => g.ouvrages.forEach(o => coches[o.code].classList.toggle('on', tout.checked)));
+    maj();
+    boite.append(el('label', { class: 'cbx' }, tout, el('b', {}, g.nom)), chips);
+  });
+  const ouvragesCoches = () => Object.keys(coches).filter(k => coches[k].classList.contains('on'));
 
   const ok = el('button', { class: 'btn primary', onclick: async () => {
-    const lots = lotsTexte(), zones = zonesTexte();
-    if (!nom.value.trim()) return toast("Indiquez le nom de l'entreprise");
-    if (!lots) return toast('Cochez au moins un lot');
-    if (!zones) return toast('Cochez au moins une zone');
-    if (type.value === 'Tâcheron' && !ratt.value) return toast("Indiquez l'entreprise titulaire du tâcheron");
+    if (!nom.value.trim()) return toast("Indiquez le nom de l'intervenant");
+    if (!type.value.trim()) return toast("Indiquez le type d'intervention");
     ok.disabled = true;
     try {
-      const r = await api('admin_ent', { ent: { row: e ? e.row : null, nomOriginal: e ? e.nom : '', nom: nom.value, lots, zones, actif: actif.checked, remarque: rem.value, type: type.value, rattache: ratt.value } });
-      S.ref.entreprises = r.entreprises; ecrire('rc_ref', S.ref);
-      rendreAdmin(); majListesEntreprises(); rendreZone(); fermerModal(); toast('Entreprise enregistrée');
-    } catch (err) { toast(err.message, 4000); ok.disabled = false; }
+      const x = { nom: nom.value, type: type.value, ouvrages: ouvragesCoches() };
+      const r = i ? await api('admin_interv', { interv: Object.assign(x, { row: i.row, nomOriginal: i.nom, typeOriginal: i.type }) })
+                  : await api(S.user.role === 'Admin' && !depuisChantier ? 'admin_interv' : 'add_interv', { interv: x });
+      S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
+      if (depuisChantier && s) {
+        const k = nom.value.trim().toUpperCase() + '|' + type.value.trim();
+        const trouve = (S.ref.intervenants || []).find(y => cleInt(y).toUpperCase() === k.toUpperCase());
+        if (trouve && s.selection.indexOf(cleInt(trouve)) < 0) s.selection.push(cleInt(trouve));
+        if (trouve && trouve.ouvrages.indexOf(s.ouvrage) < 0) (s.extras = s.extras || []).push({ nom: trouve.nom, type: trouve.type });
+        ecrire('rc_session', s);
+      }
+      majListes(); fermerModal(); toast('Intervenant enregistré');
+    } catch (e) {
+      toast(navigator.onLine ? e.message : 'Ajout impossible hors ligne', 4500); ok.disabled = false;
+    }
   } }, 'Enregistrer');
-  const sup = e ? el('button', { class: 'btn danger', onclick: async () => {
-    if (!confirm('Supprimer la ligne « ' + e.nom + ' — ' + libelleLots(e.lots) + ' » ? Les observations déjà saisies ne sont pas modifiées.')) return;
+  const sup = (i && S.user.role === 'Admin') ? el('button', { class: 'btn danger', onclick: async () => {
+    if (!confirm('Supprimer la ligne « ' + i.nom + ' — ' + i.type + ' » ? Les observations déjà saisies ne sont pas modifiées.')) return;
     try {
-      const r = await api('admin_ent_del', { row: e.row, nom: e.nom });
-      S.ref.entreprises = r.entreprises; ecrire('rc_ref', S.ref);
-      rendreAdmin(); majListesEntreprises(); rendreZone(); fermerModal(); toast('Ligne supprimée');
+      const r = await api('admin_interv_del', { row: i.row, nom: i.nom, type: i.type });
+      S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
+      majListes(); fermerModal(); toast('Ligne supprimée');
     } catch (err) { toast(err.message, 4000); }
   } }, 'Supprimer') : null;
 
-  ouvrirModal(el('h3', {}, e ? "Modifier l'entreprise" : 'Nouvelle entreprise'),
-    el('label', {}, 'Nom', nom),
-    el('label', {}, 'Type', type), rattWrap,
-    el('div', { class: 'grp' }, 'Lots (corps d\'état)'),
-    el('label', { class: 'cbx' }, tousLots, 'Tous les lots'), boiteLots,
-    el('div', { class: 'grp' }, 'Zones'),
-    el('label', { class: 'cbx' }, toutChantier, 'Tout le chantier'), boiteZones,
-    el('label', {}, 'Remarque', rem),
-    el('label', { class: 'cbx' }, actif, 'Active'),
-    el('p', { class: 'muted small' }, 'Pour une même entreprise intervenant différemment selon les zones, créez plusieurs lignes.'),
+  ouvrirModal(el('h3', {}, i ? "Modifier l'intervenant" : 'Nouvel intervenant'),
+    el('label', {}, 'Nom', nom), dlNoms,
+    el('label', {}, "Type d'intervention", type), dlTypes,
+    el('div', { class: 'grp' }, 'Ouvrages concernés'), boite,
+    el('p', { class: 'muted small' }, "Un même intervenant peut avoir plusieurs lignes, une par type d'intervention (ex. TIGRE : gros œuvre, piscines privées)."),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));
 }
 
@@ -1004,12 +842,14 @@ function formEntreprise(e) {
 /* ------------------------------------------------------------------ */
 (function demarrer() {
   if (S.user && !S.user.email) { S.user = null; ecrire('rc_user', null); }   // ancienne version sans email
-  rendreReglages(); majListesEntreprises();
+  if (S.session && !S.session.ouvrage) { S.session = null; ecrire('rc_session', null); }   // ancienne version
+  if (!S.ref.ouvrages) S.ref = { ouvrages: [], intervenants: [], utilisateurs: [] };
+  rendreReglages();
   // Demande au navigateur de ne pas effacer les données locales (observations en attente)
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().then(ok => { $('s-stockage').textContent = ok ? ' Stockage local protégé.' : ''; }).catch(() => { });
   }
-  rendreZone(); initRapport(); majReseau();
+  initRapport(); majListes(); majReseau();
   if (!S.user) afficher('v-reglages');
   else if (S.session) { rendreSaisie(); afficher('v-saisie'); }
   else afficher('v-zone');

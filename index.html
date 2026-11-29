@@ -49,11 +49,11 @@
         <div id="adm-users" class="admlist"></div>
       </div>
       <div class="card">
-        <div class="row between"><b>Entreprises</b><button id="btn-add-ent" class="btn small">+ Ajouter</button></div>
-        <p class="muted small">Chaque ligne indique les lots et les zones d'une entreprise. Quand plusieurs lignes conviennent, la plus précise l'emporte (lot précis, puis bloc précis).</p>
+        <div class="row between"><b>Intervenants</b><button id="btn-add-ent" class="btn small">+ Ajouter</button></div>
+        <p class="muted small">Une ligne par intervenant et par type d'intervention, avec les ouvrages concernés (comme le tableau Excel des affectations).</p>
         <div id="adm-ents" class="admlist"></div>
       </div>
-      <p class="muted small">Ces listes sont aussi modifiables directement dans les onglets « Utilisateurs » et « Entreprises » du Google Sheet.</p>
+      <p class="muted small">Ces listes sont aussi modifiables directement dans les onglets « Utilisateurs », « Intervenants » et « Ouvrages » du Google Sheet.</p>
     </div>
 
     <div class="card help">
@@ -65,19 +65,11 @@
     </div>
   </section>
 
-  <!-- ============ CHOIX DE LA ZONE ============ -->
+  <!-- ============ CHOIX DE L'OUVRAGE ============ -->
   <section id="v-zone" class="view">
-    <h2>Nouvelle inspection</h2>
-    <div class="step">1. Ensemble</div>
-    <div id="z-ensembles" class="grid g2"></div>
-    <div id="z-blocs-wrap" hidden>
-      <div class="step">2. Bloc</div>
-      <div id="z-blocs" class="grid g4"></div>
-    </div>
-    <div class="step" id="z-niv-step">Niveau</div>
-    <div id="z-niveaux" class="chips"></div>
-    <div id="z-ent" class="card ent" hidden></div>
-    <button id="btn-start" class="btn primary big" disabled>Commencer l'inspection</button>
+    <h2>Quel ouvrage inspectez-vous ?</h2>
+    <div id="z-groupes"></div>
+    <p id="z-vide" class="muted center" hidden>Listes non chargées : connectez-vous puis « Recharger les listes » dans Réglages.</p>
   </section>
 
   <!-- ============ SAISIE ============ -->
@@ -87,23 +79,18 @@
         <div id="c-zone" class="zone"></div>
         <div id="c-ent" class="muted small"></div>
       </div>
-      <button id="btn-zone" class="btn small">Changer de zone</button>
+      <button id="btn-zone" class="btn small">Changer d'ouvrage</button>
     </div>
     <div id="c-niveaux" class="chips scroll"></div>
 
     <div class="card">
-      <label>Lot concerné (corps d'état)
-        <select id="c-lot"></select>
-      </label>
-      <label id="c-lot-autre-wrap" hidden>Préciser le lot
-        <input id="c-lot-autre" type="text" placeholder="Ex. plomberie, électricité, menuiserie alu">
-      </label>
-      <label>Entreprise / tâcheron
-        <input id="c-entreprise" type="text" list="dl-ent" placeholder="Entreprise concernée">
-      </label>
-      <div id="c-cands" class="chips"></div>
-      <button id="btn-tach" class="btn small" style="margin-top:8px">+ Nouveau tâcheron</button>
-      <datalist id="dl-ent"></datalist>
+      <div class="row between"><b>Intervenant(s) concerné(s)</b><span id="c-nsel" class="tag" hidden></span></div>
+      <div class="muted small" style="margin:2px 0 8px">Touchez pour sélectionner — plusieurs possibles</div>
+      <div id="c-interv" class="ilist"></div>
+      <div class="row wrap" style="margin-top:8px">
+        <button id="btn-autres" class="btn small">Autres intervenants…</button>
+        <button id="btn-new-int" class="btn small">+ Nouvel intervenant</button>
+      </div>
     </div>
 
     <div class="card">
@@ -120,12 +107,6 @@
     </div>
 
     <div class="card">
-      <label>Localisation précise <span class="muted">(facultatif)</span>
-        <input id="loc" type="text" placeholder="Ex. appartement 12, cuisine / gaine technique">
-      </label>
-    </div>
-
-    <div class="card">
       <div class="row between"><b>Observation</b>
         <button class="btn mic" data-field="obs">🎤 Dicter</button></div>
       <textarea id="obs" rows="4" placeholder="Décrivez le constat (ou appuyez sur Dicter)"></textarea>
@@ -135,15 +116,20 @@
     <div class="card">
       <div class="row between"><b>Action à faire</b>
         <button class="btn mic" data-field="act">🎤 Dicter</button></div>
-      <textarea id="act" rows="3" placeholder="Ce qui doit être fait, par qui"></textarea>
+      <textarea id="act" rows="3" placeholder="Ce qui doit être fait, par qui, pour quand"></textarea>
       <div id="act-audios" class="audios"></div>
     </div>
 
-    <div class="card row between">
-      <b>Priorité</b>
-      <div class="seg" id="prio">
-        <button data-v="Normale" class="on">Normale</button>
-        <button data-v="Urgente">Urgente</button>
+    <div class="card">
+      <label style="margin-top:0">Localisation précise <span class="muted">(facultatif)</span>
+        <input id="loc" type="text" placeholder="Ex. appartement 12, cuisine / gaine technique">
+      </label>
+      <div class="row between" style="margin-top:10px">
+        <b>Priorité</b>
+        <div class="seg" id="prio">
+          <button data-v="Normale" class="on">Normale</button>
+          <button data-v="Urgente">Urgente</button>
+        </div>
       </div>
     </div>
 
@@ -180,13 +166,16 @@
       </div>
     </div>
     <div class="card">
-      <label>Ensemble<select id="r-ens"></select></label>
-      <label>Bloc<select id="r-bloc"></select></label>
-      <label>Lot<select id="r-lot"></select></label>
-      <label>Entreprise<select id="r-ent"></select></label>
+      <label>Ouvrage<select id="r-ouv"></select></label>
+      <label>Intervenant<select id="r-int"></select></label>
       <label>Observations<select id="r-statut">
         <option value="">Toutes</option>
         <option value="nonleve">Non levées seulement</option>
+      </select></label>
+      <label>Classement<select id="r-tri">
+        <option value="date">Par date</option>
+        <option value="ouvrage">Par ouvrage</option>
+        <option value="intervenant">Par intervenant</option>
       </select></label>
       <label class="check"><input id="r-photos" type="checkbox" checked> Inclure les photos</label>
     </div>

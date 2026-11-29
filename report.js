@@ -67,46 +67,49 @@
 
     const f = opt.filtres || {};
     const filtres = [
-      ['Ensemble', f.ensemble || 'Tous'], ['Bloc', f.bloc ? 'Bloc ' + f.bloc : 'Tous'], ['Lot', f.lot || 'Tous'],
-      ['Entreprise', f.entreprise || 'Toutes'], ['Observations', f.statut || 'Toutes']
+      ['Ouvrage', f.ouvrage || 'Tous'], ['Intervenant', f.intervenant || 'Tous'],
+      ['Observations', f.statut || 'Toutes'], ['Classement', f.tri || 'par date']
     ];
     filtres.forEach(([a, b]) => etiquette(a + ' :', b, M, W));
     etiquette('Établi par :', (opt.auteur || '') + ' — le ' + genTxt, M, W);
     y += 4;
 
-    // Tableau de synthèse par entreprise
-    const ents = {};
-    obs.forEach(o => {
-      const k = o.titulaire || o.entreprise || '—';
-      ents[k] = ents[k] || { total: 0, urg: 0, ouv: 0 };
-      ents[k].total++; if (o.priorite === 'Urgente') ents[k].urg++; if (o.statut !== 'Levé') ents[k].ouv++;
-    });
-    const cols = [['Entreprise titulaire', 70], ['Observations', 37], ['dont urgentes', 37], ['non levées', 36]];
-    const tableau = (lignes, gras) => {
+    // Tableaux de synthèse : par intervenant, puis par ouvrage
+    const compter = cle => {
+      const t = {};
+      obs.forEach(o => (cle(o) || ['—']).forEach(k => {
+        t[k] = t[k] || { total: 0, urg: 0, ouv: 0 };
+        t[k].total++; if (o.priorite === 'Urgente') t[k].urg++; if (o.statut !== 'Levé') t[k].ouv++;
+      }));
+      return t;
+    };
+    const tableau = (titre, t, ordre) => {
+      const cols = [[titre, 76], ['Observations', 36], ['dont urgentes', 34], ['non levées', 34]];
+      const lignes = [cols.map(c => c[0])];
+      (ordre || Object.keys(t).sort()).filter(k => t[k]).forEach(k => lignes.push([k, t[k].total, t[k].urg, t[k].ouv]));
       lignes.forEach((l, li) => {
         place(7);
         const entete = li === 0;
         if (entete) { doc.setFillColor(NAVY[0], NAVY[1], NAVY[2]); doc.rect(M, y, W, 7, 'F'); }
-        else if (gras && li === lignes.length - 1) { doc.setFillColor(232, 234, 239); doc.rect(M, y, W, 7, 'F'); }
-        police(entete || (gras && li === lignes.length - 1) ? 'bold' : 'normal', 10);
+        police(entete ? 'bold' : 'normal', 10);
         couleur(entete ? [255, 255, 255] : NOIR);
         let x = M;
         l.forEach((c, i) => {
           const w = cols[i][1];
-          if (i === 0) doc.text(String(c), x + 2, y + 4.8);
+          if (i === 0) doc.text(doc.splitTextToSize(String(c), w - 3)[0], x + 2, y + 4.8);
           else doc.text(String(c), x + w - 3, y + 4.8, { align: 'right' });
           x += w;
         });
         doc.setDrawColor(210, 213, 220); doc.line(M, y + 7, M + W, y + 7);
         y += 7;
       });
+      y += 6;
     };
-    const lignes = [cols.map(c => c[0])];
-    Object.keys(ents).sort().forEach(k => lignes.push([k, ents[k].total, ents[k].urg, ents[k].ouv]));
-    const tot = Object.values(ents).reduce((a, e) => ({ total: a.total + e.total, urg: a.urg + e.urg, ouv: a.ouv + e.ouv }), { total: 0, urg: 0, ouv: 0 });
-    lignes.push(['Total', tot.total, tot.urg, tot.ouv]);
-    tableau(lignes, true);
-    y += 8;
+    police('bold', 10); couleur(NAVY); doc.text('Total : ' + obs.length + ' observation(s)', M, y + 4); y += 8;
+    tableau('Intervenant', compter(o => f.intervenant ? [f.intervenant] : ((o.noms && o.noms.length) ? o.noms : null)));
+    const ordreOuv = []; obs.forEach(o => { if (ordreOuv.indexOf(o.ouvrage) < 0) ordreOuv.push(o.ouvrage); });
+    tableau('Ouvrage', compter(o => [o.ouvrage]), ordreOuv);
+    y += 2;
 
     /* ---------------- Observations ---------------- */
     obs.forEach((o, n) => {
@@ -116,22 +119,15 @@
       doc.setFillColor(o.priorite === 'Urgente' ? ROUGE[0] : NAVY[0], o.priorite === 'Urgente' ? ROUGE[1] : NAVY[1], o.priorite === 'Urgente' ? ROUGE[2] : NAVY[2]);
       doc.rect(M, y, 1.6, 8, 'F');
       police('bold', 10.5); couleur(NAVY);
-      const zone = [o.ensemble, o.bloc ? 'Bloc ' + o.bloc : '', o.niveau].filter(Boolean).join(' · ');
+      const zone = [o.ouvrage, o.niveau].filter(Boolean).join(' · ');
       doc.text('N° ' + (n + 1) + '   ' + o.date + ' à ' + o.heure + '   ' + zone, M + 4, y + 5.4);
       const droite = (o.priorite === 'Urgente' ? 'URGENT   ' : '') + (o.statut || '');
       if (o.priorite === 'Urgente') couleur(ROUGE);
       doc.text(droite, M + W - 3, y + 5.4, { align: 'right' });
       y += 10;
 
-      const demi = W / 2;
-      const y0 = y;
-      const intervenant = (o.titulaire && o.entreprise && o.titulaire !== o.entreprise)
-        ? o.entreprise + ' (tâcheron de ' + o.titulaire + ')' : o.entreprise;
-      etiquette('Entreprise :', intervenant, M, demi - 3);
-      const y1 = y; y = y0;
-      etiquette('Inspecteur :', (o.inspecteur || '') + (o.email ? ' (' + o.email + ')' : ''), M + demi, demi);
-      y = Math.max(y, y1);
-      if (o.lot) etiquette('Lot :', o.lot, M, W);
+      etiquette('Intervenant(s) :', (o.intervenants || []).join(' ; ') || '—', M, W);
+      etiquette('Inspecteur :', (o.inspecteur || '') + (o.email ? ' (' + o.email + ')' : ''), M, W);
       if (o.localisation) etiquette('Localisation :', o.localisation, M, W);
       y += 1;
 

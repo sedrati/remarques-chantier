@@ -1138,7 +1138,13 @@ async function verifierVersion() {
 $('maj-plus-tard').addEventListener('click', () => { $('maj').hidden = true; });
 $('maj-ok').addEventListener('click', () => { $('maj').hidden = true; $('btn-actualiser').click(); });
 setTimeout(verifierVersion, 3000);
-setInterval(verifierVersion, 10 * 60 * 1000);
+setInterval(verifierVersion, 2 * 60 * 1000);           // toutes les 2 minutes
+// Vérification discrète à chaque appui de l'utilisateur (au plus une requête par minute)
+let derniereVerif = 0;
+document.addEventListener('pointerdown', () => {
+  const t = Date.now();
+  if (t - derniereVerif > 60 * 1000) { derniereVerif = t; verifierVersion(); }
+}, { passive: true, capture: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierVersion(); });
 window.addEventListener('online', verifierVersion);
 

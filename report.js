@@ -175,52 +175,109 @@
         o.localisation ? ['Localisation :', o.localisation] : null].filter(Boolean));
       y += 0.8;
 
-      // Titres plus petits, corps à interligne resserré
-      police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Observation', X, y + 2.9); y += 3.9;
-      justifie(o.observation || '(voir enregistrement vocal)', X, LW, 9.5, 1.18);
-      y += 1;
-      if (o.action) {
-        police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Action à faire', X, y + 2.9); y += 3.9;
-        justifie(o.action, X, LW, 9.5, 1.18);
-        y += 1;
-      }
-
       // Liens vers les enregistrements vocaux
       const liens = [];
       (o.audioObs || []).forEach((u, i) => liens.push(['Observation' + ((o.audioObs.length > 1) ? ' ' + (i + 1) : ''), u]));
       (o.audioAct || []).forEach((u, i) => liens.push(['Action' + ((o.audioAct.length > 1) ? ' ' + (i + 1) : ''), u]));
-      if (liens.length) {
-        place(6);
-        police('bold', 9); couleur(GRIS);
-        doc.text('Enregistrements vocaux :', X, y + 3.4);
-        let x = X + doc.getTextWidth('Enregistrements vocaux :') + 3;
-        police('normal', 9); doc.setTextColor(26, 86, 170);
-        liens.forEach(([lib, u]) => {
-          const tt = 'Écouter : ' + lib;
-          if (x + doc.getTextWidth(tt) > X + LW) { y += 4.6; place(5); x = X; }
-          doc.textWithLink(tt, x, y + 3.4, { url: u });
-          x += doc.getTextWidth(tt) + 5;
-        });
-        y += 6;
-      }
 
-      // Photos (3 max par ligne)
-      const ph = (o.miniIds || []).map(id => images[id]).filter(Boolean).slice(0, 3);
+      // Bloc texte (Observation, Action à faire, liens audio) : mesuré d'abord (muet = true), puis dessiné
+      const TT = 9.5, IL = 1.18, lhT = ligneH(TT, IL);
+      const blocTexte = (xT, wT, y0, muet) => {
+        let yy = y0;
+        const titre = t => { if (!muet) { police('bold', 8.5); couleur(NAVY); doc.text(t, xT, yy + 2.9); } yy += 3.9; };
+        const texte = t => {
+          police('normal', TT); couleur(NOIR);
+          String(t || '').replace(/\r/g, '').split(/\n+/).forEach(par => {
+            par = par.trim(); if (!par) return;
+            const lignes = doc.splitTextToSize(par, wT);
+            lignes.forEach((ligne, k) => {
+              if (!muet) {
+                const mots = String(ligne).trim().split(/\s+/);
+                if (k === lignes.length - 1 || mots.length < 2) doc.text(mots.join(' '), xT, yy + lhT * 0.75);
+                else {
+                  const lm = mots.reduce((s, m) => s + doc.getTextWidth(m), 0), esp = (wT - lm) / (mots.length - 1);
+                  let cx = xT; mots.forEach(m => { doc.text(m, cx, yy + lhT * 0.75); cx += doc.getTextWidth(m) + esp; });
+                }
+              }
+              yy += lhT;
+            });
+          });
+          yy += 1;
+        };
+        titre('Observation'); texte(o.observation || '(voir enregistrement vocal)');
+        if (o.action) { titre('Action à faire'); texte(o.action); }
+        if (liens.length) {
+          police('bold', 8.5); couleur(GRIS);
+          if (!muet) doc.text('Vocal :', xT, yy + 3);
+          let x = xT + doc.getTextWidth('Vocal :') + 2.5;
+          police('normal', 8.5);
+          liens.forEach(([lib, u]) => {
+            const w = doc.getTextWidth('Écouter ' + lib);
+            if (x + w > xT + wT) { yy += 4; x = xT; }
+            if (!muet) { doc.setTextColor(26, 86, 170); doc.textWithLink('Écouter ' + lib, x, yy + 3, { url: u }); }
+            x += w + 4;
+          });
+          yy += 4.6;
+        }
+        return yy - y0;
+      };
+
+      // Photos : colonne à droite des textes, sur toute leur hauteur
+      const ph = (o.miniIds || []).slice(0, 3).map((id, k) => ({ src: images[id], url: (o.photos || [])[k] || '' }))
+        .filter(x => x.src)
+        .map(x => { try { const p = doc.getImageProperties(x.src); return { src: x.src, url: x.url, rw: p.width, rh: p.height }; } catch (e) { return null; } })
+        .filter(Boolean);
+      const GAP = 4;
       if (ph.length) {
-        const gap = 4, cw = (LW - 2 * gap) / 3, ch = 58;
-        const dims = ph.map(src => {
-          let p; try { p = doc.getImageProperties(src); } catch (e) { return null; }
-          const r = Math.min(cw / p.width, ch / p.height);
-          return { src, w: p.width * r, h: p.height * r };
-        }).filter(Boolean);
-        const hmax = Math.max.apply(null, dims.map(d => d.h).concat([0]));
-        place(hmax + 3);
-        let x = X;
-        dims.forEach(d => {
-          try { doc.addImage(d.src, 'JPEG', x + (cw - d.w) / 2, y, d.w, d.h, undefined, 'FAST'); } catch (e) { }
-          x += cw + gap;
+        const wImg = Math.round(W * 0.15), wTxt = LW - wImg - GAP;     // 15 % de la largeur utile de la page
+        const hTxt = blocTexte(X, wTxt, y, true);
+        const H = Math.min(Math.max(hTxt, 32), 120);           // la colonne photo suit la hauteur des textes (32 à 120 mm)
+        // Disposition des photos : empilées (1 par ligne) ou 2 par ligne, on retient celle qui donne les plus grandes images
+        const disposer = parLigne => {
+          const lignes = Math.ceil(ph.length / parLigne), cw = (wImg - (parLigne - 1) * 2) / parLigne, chh = (H - (lignes - 1) * 2) / lignes;
+          const tailles = ph.map(p => { const k = Math.min(cw / p.rw, chh / p.rh); return { w: p.rw * k, h: p.rh * k }; });
+          return { parLigne, cw, chh, tailles, mini: Math.min.apply(null, tailles.map(t => t.w * t.h)) };
+        };
+        let dispo = disposer(1);
+        if (ph.length > 1) { const d2 = disposer(2); if (d2.mini > dispo.mini) dispo = d2; }
+        place(Math.min(Math.max(hTxt, H), BAS - HAUT));
+        const y0 = y;
+        blocTexte(X, wTxt, y0, false);
+        let hMax = 0;
+        ph.forEach((p, k) => {
+          const t = dispo.tailles[k], col = k % dispo.parLigne, lig = Math.floor(k / dispo.parLigne);
+          const xi = X + wTxt + GAP + col * (dispo.cw + 2) + (dispo.cw - t.w) / 2;
+          const yi = y0 + lig * (dispo.chh + 2) + (dispo.chh - t.h) / 2 * (ph.length > 1 ? 1 : 0);
+          try { doc.addImage(p.src, 'JPEG', xi, yi, t.w, t.h, undefined, 'FAST'); } catch (e) { }
+          // clic sur la photo : ouvre la photo en pleine résolution (Google Drive)
+          if (p.url) { doc.link(xi, yi, t.w, t.h, { url: p.url }); doc.setDrawColor(190, 196, 208); doc.setLineWidth(0.2); doc.rect(xi, yi, t.w, t.h); }
+          hMax = Math.max(hMax, yi + t.h - y0);
         });
-        y += hmax + 3;
+        // Photos au-delà de la 3e : liens cliquables « +N autres : 4 5 … » sous la colonne
+        const toutes = (o.photos || []).length ? o.photos : [];
+        if (toutes.length > 3) {
+          const xa = X + wTxt + GAP; let ya = y0 + hMax + 3.2;
+          police('bold', 7); couleur(GRIS);
+          doc.text('+' + (toutes.length - 3) + ' autre' + (toutes.length > 4 ? 's' : '') + ' :', xa, ya);
+          let xx = xa + doc.getTextWidth('+' + (toutes.length - 3) + ' autres :') + 1.5;
+          police('normal', 7); doc.setTextColor(26, 86, 170);
+          toutes.slice(3).forEach((u, k) => {
+            const lib = 'photo ' + (k + 4);
+            if (xx + doc.getTextWidth(lib) > xa + wImg) { ya += 3.2; xx = xa; }
+            doc.textWithLink(lib, xx, ya, { url: u });
+            xx += doc.getTextWidth(lib) + 2;
+          });
+          hMax = ya - y0 + 1;
+        }
+        y = y0 + Math.max(hTxt, hMax) + 1;
+      } else {
+        const hTxt = blocTexte(X, LW, y, true);
+        if (hTxt <= BAS - HAUT) { place(hTxt); y += blocTexte(X, LW, y, false); }
+        else {                                   // texte plus long qu'une page : rendu ligne à ligne avec sauts de page
+          police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Observation', X, y + 2.9); y += 3.9;
+          justifie(o.observation || '(voir enregistrement vocal)', X, LW, TT, IL); y += 1;
+          if (o.action) { police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Action à faire', X, y + 2.9); y += 3.9; justifie(o.action, X, LW, TT, IL); y += 1; }
+        }
       }
       doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.3);
       y += 2; doc.line(X, y, X + LW, y); y += 5;

@@ -912,8 +912,10 @@ function resumeOuvrages(codes) {
 
 function rendreAdmin() {
   const lu = $('adm-users'); lu.innerHTML = '';
+  const nbEmail = {}; (S.ref.utilisateurs || []).forEach(u => { nbEmail[u.email] = (nbEmail[u.email] || 0) + 1; });
   (S.ref.utilisateurs || []).forEach(u => lu.append(el('div', { class: 'ar' + (u.actif ? '' : ' inactif'), onclick: () => formUtilisateur(u) },
-    el('div', {}, el('div', { class: 't' }, u.nom || u.email), el('div', { class: 'd' }, u.email + (u.actif ? '' : ' — désactivé'))),
+    el('div', {}, el('div', { class: 't' }, u.nom || u.email), el('div', { class: 'd' }, u.email + (u.actif ? '' : ' — désactivé')),
+      nbEmail[u.email] > 1 ? el('div', { class: 'u small' }, '⚠ Doublon : touchez pour supprimer cette ligne') : null),
     el('span', { class: 'tag' + (u.role === 'Admin' ? ' admin' : '') }, u.role))));
   if (!(S.ref.utilisateurs || []).length) lu.append(el('p', { class: 'muted small' }, 'Appuyez sur « Recharger les listes ».'));
   const le = $('adm-ents'); le.innerHTML = '';
@@ -932,16 +934,24 @@ function formUtilisateur(u) {
   const ok = el('button', { class: 'btn primary', onclick: async () => {
     ok.disabled = true;
     try {
-      const r = await api('admin_user', { user: { email: email.value, nom: nom.value, role: role.value, actif: actif.checked }, original: u ? u.email : '' });
+      const r = await api('admin_user', { user: { email: email.value, nom: nom.value, role: role.value, actif: actif.checked }, original: u ? u.email : '', row: u ? u.row : null });
       S.ref.utilisateurs = r.utilisateurs; ecrire('rc_ref', S.ref);
       rendreAdmin(); fermerModal(); toast('Utilisateur enregistré');
     } catch (e) { toast(e.message, 4000); ok.disabled = false; }
   } }, 'Enregistrer');
+  const sup = u ? el('button', { class: 'btn danger', onclick: async () => {
+    if (!confirm('Supprimer l\'utilisateur « ' + (u.nom || u.email) + ' » (' + u.email + ') ?\nSes observations restent dans le registre.')) return;
+    try {
+      const r = await api('admin_user_del', { row: u.row, email_suppr: u.email });
+      S.ref.utilisateurs = r.utilisateurs; ecrire('rc_ref', S.ref);
+      rendreAdmin(); fermerModal(); toast('Utilisateur supprimé');
+    } catch (e) { toast(e.message, 4500); }
+  } }, 'Supprimer') : null;
   ouvrirModal(el('h3', {}, u ? "Modifier l'utilisateur" : 'Nouvel utilisateur'),
     el('label', {}, 'Email', email), el('label', {}, 'Nom affiché', nom), el('label', {}, 'Rôle', role),
     el('label', { class: 'cbx' }, actif, 'Actif (peut se connecter et saisir)'),
     el('p', { class: 'muted small' }, "Un utilisateur désactivé ne peut plus se connecter ; ses observations restent dans le registre."),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), ok));
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));
 }
 
 // Champ « type d'intervention » : la liste n'affiche que les types contenant le texte saisi

@@ -950,9 +950,27 @@ function formIntervenant(i, depuisChantier) {
   const s = S.session;
   const nom = el('input', { type: 'text', value: i ? i.nom : '', placeholder: "Nom de l'intervenant", autocapitalize: 'characters', list: 'dl-noms' });
   const dlNoms = el('datalist', { id: 'dl-noms' }, ...nomsIntervenants().map(n => el('option', { value: n })));
-  const types = Array.from(new Set((S.ref.intervenants || []).map(x => x.type))).sort();
-  const type = el('input', { type: 'text', value: i ? i.type : '', placeholder: 'Ex. Plombiers, Carrelage, Electricien', list: 'dl-types' });
-  const dlTypes = el('datalist', { id: 'dl-types' }, ...types.map(t => el('option', { value: t })));
+  // Type d'intervention : liste des types déjà utilisés + « Nouveau type… »
+  const types = Array.from(new Set((S.ref.intervenants || []).map(x => String(x.type || '').trim()).filter(Boolean)))
+    .sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+  const NOUVEAU = '__nouveau__';
+  const choixType = el('select', {},
+    el('option', { value: '' }, '— Choisir un type —'),
+    ...types.map(t => el('option', { value: t }, t)),
+    el('option', { value: NOUVEAU }, '➕ Nouveau type…'));
+  const nouveauType = el('input', { type: 'text', placeholder: 'Nom du nouveau type (ex. Câblage fibre optique)' });
+  const nouveauWrap = el('label', {}, 'Nouveau type', nouveauType);
+  choixType.value = i ? (types.indexOf(i.type) >= 0 ? i.type : NOUVEAU) : '';
+  if (i && choixType.value === NOUVEAU) nouveauType.value = i.type;
+  const majType = () => { nouveauWrap.hidden = choixType.value !== NOUVEAU; if (!nouveauWrap.hidden) nouveauType.focus(); };
+  choixType.addEventListener('change', majType);
+  nouveauWrap.hidden = choixType.value !== NOUVEAU;
+  // valeur finale ; un « nouveau » type identique à un type existant (casse/accents) reprend l'existant
+  const type = { get value() {
+    if (choixType.value !== NOUVEAU) return choixType.value;
+    const v = nouveauType.value.trim();
+    return types.find(t => norm(t) === norm(v)) || v;
+  } };
   const coches = {};
   const sel = new Set(i ? i.ouvrages : (depuisChantier && s ? [s.ouvrage] : []));
   const boite = el('div', {});
@@ -1003,7 +1021,7 @@ function formIntervenant(i, depuisChantier) {
 
   ouvrirModal(el('h3', {}, i ? "Modifier l'intervenant" : 'Nouvel intervenant'),
     el('label', {}, 'Nom', nom), dlNoms,
-    el('label', {}, "Type d'intervention", type), dlTypes,
+    el('label', {}, "Type d'intervention", choixType), nouveauWrap,
     el('div', { class: 'grp' }, 'Ouvrages concernés'), boite,
     el('p', { class: 'muted small' }, "Un même intervenant peut avoir plusieurs lignes, une par type d'intervention (ex. TIGRE : gros œuvre, piscines privées)."),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));
@@ -1076,6 +1094,9 @@ $('btn-actualiser').addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 (function demarrer() {
   $('s-version').textContent = window.APP_VERSION || '?';
+  // Numéro de version (sans la date) à la suite du titre : « Remarques de coordination v17 »
+  const nv = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
+  if (nv) document.querySelector('#topbar .title').textContent = 'Remarques de coordination ' + nv;
   if (S.user && !S.user.email) { S.user = null; ecrire('rc_user', null); }   // ancienne version sans email
   if (S.session && !S.session.ouvrage) { S.session = null; ecrire('rc_session', null); }   // ancienne version
   if (!S.ref.ouvrages) S.ref = { ouvrages: [], intervenants: [], utilisateurs: [] };

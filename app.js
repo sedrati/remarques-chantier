@@ -240,7 +240,7 @@ function rendreZone() {
   const box = $('z-groupes'); box.innerHTML = '';
   const gr = groupesOuvrages();
   $('z-vide').hidden = gr.length > 0;
-  const recents = lire('rc_recents', []);
+  const dernier = lire('rc_dernier', '');   // dernier ouvrage inspecté (bordure orange), effacé par Accueil
   gr.forEach(g => {
     const lmax = Math.max.apply(null, g.ouvrages.map(o => o.libelle.replace(/^Bloc /, '').length));
     const cls = lmax <= 3 ? 'g4' : lmax <= 13 ? 'g3' : 'g2';
@@ -248,7 +248,7 @@ function rendreZone() {
     g.ouvrages.forEach(o => {
       const n = intervenantsDe(o.code).length;
       grille.append(el('button', {
-        class: 'tile' + (recents[0] === o.code ? ' recent' : ''), onclick: () => demarrerInspection(o.code)
+        class: 'tile' + (dernier === o.code ? ' recent' : ''), onclick: () => demarrerInspection(o.code)
       }, o.libelle.replace(/^Bloc /, ''), el('small', {}, n ? n + ' intervenant' + (n > 1 ? 's' : '') : 'à affecter')));
     });
     box.append(el('div', { class: 'ouvgrp' }, el('div', { class: 'step' }, g.nom), grille));
@@ -262,7 +262,7 @@ function demarrerInspection(code) {
     selection: [], extras: [], debut: new Date().toISOString()
   };
   ecrire('rc_session', S.session);
-  const rec = lire('rc_recents', []).filter(x => x !== code); rec.unshift(code); ecrire('rc_recents', rec.slice(0, 5));
+  ecrire('rc_dernier', code);
   rendreSaisie(); afficher('v-saisie');
 }
 $('btn-zone').addEventListener('click', async () => {
@@ -1043,7 +1043,9 @@ $('btn-home').addEventListener('click', () => {
   ['obs-audios', 'act-audios', 'thumbs'].forEach(id => { $(id).innerHTML = ''; });
   fermerModal();
   S.session = null; ecrire('rc_session', null);
+  ecrire('rc_dernier', '');
   rendreZone(); afficher('v-zone');
+  window.scrollTo(0, 0);
   toast('Retour à l\'accueil');
 });
 

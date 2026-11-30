@@ -62,8 +62,8 @@ label.check input{width:22px;height:22px}
 .item .z{font-weight:700;margin:2px 0}
 .item .u{color:var(--warn);font-weight:700}
 #nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-#nav button{position:relative;flex:1;border:0;background:none;padding:8px 0 6px;font-size:20px;color:var(--muted)}
-#nav button span{display:block;font-size:12px;font-weight:600}
+#nav button{position:relative;flex:1;min-width:0;border:0;background:none;padding:8px 0 6px;font-size:19px;color:var(--muted)}
+#nav button span{display:block;font-size:11px;font-weight:600;white-space:nowrap}
 #nav button.on{color:var(--navy)}
 #badge{position:absolute;top:4px;left:55%;min-width:18px;height:18px;border-radius:9px;background:var(--accent);color:#fff;font-size:11px;font-style:normal;line-height:18px;padding:0 5px}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111;color:#fff;padding:11px 16px;border-radius:10px;
@@ -113,3 +113,6 @@ label.check input{width:22px;height:22px}
 .item.Levé{border-left-color:var(--ok)}.item.Ouvert{border-left-color:var(--navy)}.item.En{border-left-color:var(--accent)}
 .ro{background:#f6f7f9;border-radius:8px;padding:8px 10px;margin:4px 0 8px;white-space:pre-wrap}
 .thumb.suppr{opacity:.3}
+
+.periode{margin-top:10px;font-weight:700;color:var(--navy)}
+[data-raccourci]{cursor:pointer}

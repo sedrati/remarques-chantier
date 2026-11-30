@@ -120,12 +120,12 @@ async function api(action, data) {
 function afficher(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on',
-    b.dataset.v === v || (v === 'v-zone' && b.dataset.v === 'v-saisie')));
+    b.dataset.v === v || (v === 'v-zone' && b.id === 'btn-home')));
   if (v === 'v-liste') rendreListe();
   if (v === 'v-rapport') initRapportListes();
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => {
+document.querySelectorAll('#nav button[data-v]').forEach(b => b.addEventListener('click', () => {
   if (!S.user) return afficher('v-reglages');
   let v = b.dataset.v;
   if (v === 'v-saisie' && !S.session) v = 'v-zone';
@@ -791,6 +791,8 @@ function formObservation(o) {
 /* ------------------------------------------------------------------ */
 function initRapport() {
   $('r-du').value = isoJour(new Date()); $('r-au').value = '';
+  document.querySelectorAll('[data-raccourci]').forEach(x => x.classList.toggle('primary', x.dataset.raccourci === 'jour'));
+  majPeriode();
   initRapportListes();
 }
 function initRapportListes() {
@@ -816,6 +818,19 @@ document.querySelectorAll('[data-raccourci]').forEach(b => b.addEventListener('c
   if (k === 'mois') du = new Date(d.getFullYear(), d.getMonth(), 1);
   $('r-du').value = isoJour(du);
   $('r-au').value = k === 'jour' || k === 'hier' ? '' : isoJour(au);
+  document.querySelectorAll('[data-raccourci]').forEach(x => x.classList.toggle('primary', x === b));
+  majPeriode();
+  toast('Période : ' + $('r-periode').textContent);
+}));
+// Rappel de la période choisie, en clair
+function majPeriode() {
+  const fr = v => v ? v.split('-').reverse().join('/') : '';
+  const du = $('r-du').value, au = $('r-au').value;
+  $('r-periode').textContent = !du ? 'Choisissez une date' : (!au || au === du) ? 'Journée du ' + fr(du) : 'Du ' + fr(du) + ' au ' + fr(au);
+}
+['r-du', 'r-au'].forEach(id => $(id).addEventListener('input', () => {
+  document.querySelectorAll('[data-raccourci]').forEach(x => x.classList.remove('primary'));
+  majPeriode();
 }));
 
 $('btn-pdf').addEventListener('click', async () => {
@@ -993,6 +1008,63 @@ function formIntervenant(i, depuisChantier) {
     el('p', { class: 'muted small' }, "Un même intervenant peut avoir plusieurs lignes, une par type d'intervention (ex. TIGRE : gros œuvre, piscines privées)."),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));
 }
+
+/* ------------------------------------------------------------------ */
+/* Accueil : abandonne la saisie en cours et revient au choix de l'ouvrage */
+/* ------------------------------------------------------------------ */
+function annulerEnregistrement() {          // coupe le micro sans garder l'audio ni lancer de transcription
+  const r = Rec.actif; if (!r) return;
+  Rec.actif = null; r.arret = true;
+  clearInterval(r.timer);
+  const btn = document.querySelector('.btn.mic[data-field="' + r.champ + '"]');
+  if (btn) { btn.classList.remove('rec'); btn.textContent = '🎤 Dicter'; }
+  try { if (r.sr) r.sr.abort(); } catch (e) { }
+  try { r.mr.ondataavailable = null; r.mr.onstop = null; r.mr.stop(); } catch (e) { }
+  try { r.flux.getTracks().forEach(t => t.stop()); } catch (e) { }
+  if (r.vu) r.vu.remove();
+  if (r.ac) { try { r.ac.close(); } catch (e) { } }
+  r.ta.value = r.base;
+}
+function saisieEnCours() {
+  const d = S.draft;
+  return !!(Rec.actif || d.photos.length || d.obsAudio.length || d.actAudio.length ||
+    $('obs').value.trim() || $('act').value.trim() || $('loc').value.trim());
+}
+$('btn-home').addEventListener('click', () => {
+  if (!S.user) return afficher('v-reglages');
+  if (saisieEnCours() && !confirm((Rec.actif ? 'Un enregistrement vocal est en cours. ' : '') +
+    "L'observation en cours de saisie n'est pas enregistrée.\n\nRevenir à l'accueil et l'annuler ?")) return;
+  annulerEnregistrement();
+  const d = S.draft;
+  d.photos.forEach(p => URL.revokeObjectURL(p.url));
+  d.obsAudio.concat(d.actAudio).forEach(a => URL.revokeObjectURL(a.url));
+  S.draft = nouveauBrouillon();
+  $('obs').value = ''; $('act').value = ''; $('loc').value = '';
+  ['obs-audios', 'act-audios', 'thumbs'].forEach(id => { $(id).innerHTML = ''; });
+  fermerModal();
+  S.session = null; ecrire('rc_session', null);
+  rendreZone(); afficher('v-zone');
+  toast('Retour à l\'accueil');
+});
+
+/* ------------------------------------------------------------------ */
+/* Actualiser : charge la dernière version de l'application et des listes */
+/* ------------------------------------------------------------------ */
+$('btn-actualiser').addEventListener('click', async () => {
+  const d = S.draft;
+  const brouillon = d.photos.length || d.obsAudio.length || d.actAudio.length || $('obs').value.trim() || $('act').value.trim();
+  if (brouillon && !confirm("Une observation en cours de saisie n'est pas enregistrée et sera perdue. Actualiser quand même ?")) return;
+  if (!navigator.onLine) return toast('Pas de réseau : actualisation impossible pour le moment');
+  if (Rec.actif) await arreterEnregistrement();
+  toast('Actualisation…');
+  // Les observations en attente (IndexedDB) et la connexion (localStorage) sont conservées
+  try { await synchroniser(); } catch (e) { }
+  try {
+    if ('caches' in window) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+    if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.update().catch(() => { }))); }
+  } catch (e) { }
+  location.reload();
+});
 
 /* ------------------------------------------------------------------ */
 /* Démarrage                                                           */

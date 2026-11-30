@@ -175,6 +175,7 @@
         <button class="btn small" data-raccourci="semaine">7 derniers jours</button>
         <button class="btn small" data-raccourci="mois">Ce mois</button>
       </div>
+      <div id="r-periode" class="periode"></div>
     </div>
     <div class="card">
       <label>Ouvrage<select id="r-ouv"></select></label>
@@ -198,10 +199,12 @@
 </main>
 
 <nav id="nav">
+  <button id="btn-home" type="button">🏠<span>Accueil</span></button>
   <button data-v="v-saisie">📝<span>Saisie</span></button>
-  <button data-v="v-liste">📋<span>Liste</span><i id="badge" hidden></i></button>
+  <button data-v="v-liste">📋<span>Liste&amp;Edit</span><i id="badge" hidden></i></button>
   <button data-v="v-rapport">📄<span>Rapport</span></button>
   <button data-v="v-reglages">⚙️<span>Réglages</span></button>
+  <button id="btn-actualiser" type="button">🔄<span>Actualiser</span></button>
 </nav>
 
 <div id="modal" hidden><div class="modal-box" id="modal-box"></div></div>

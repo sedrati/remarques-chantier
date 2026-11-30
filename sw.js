@@ -1,5 +1,5 @@
 /* Service worker : l'application s'ouvre même sans réseau (sous-sols) */
-const CACHE = 'remarques-v10';
+const CACHE = 'remarques-v13';
 const FICHIERS = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'report.js',
   'lib/jspdf.umd.min.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

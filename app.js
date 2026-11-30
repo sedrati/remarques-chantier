@@ -359,7 +359,8 @@ $('btn-gal').addEventListener('click', () => $('f-gal').click());
 function rendrePhotos() {
   const t = $('thumbs'); t.innerHTML = '';
   S.draft.photos.forEach((p, i) => t.append(el('div', { class: 'thumb' },
-    el('img', { src: p.url, alt: 'photo ' + (i + 1) }),
+    el('img', { src: p.url, alt: 'photo ' + (i + 1), class: 'zoomable',
+      onclick: ev => ouvrirPhoto(S.draft.photos.map(x => ({ local: x.url })), i, ev.currentTarget) }),
     el('button', { onclick: () => { URL.revokeObjectURL(p.url); S.draft.photos.splice(i, 1); rendrePhotos(); } }, '×'))));
 }
 
@@ -630,7 +631,10 @@ function initListeOuvrages() {
   });
   so.value = k;
 }
-const vignette = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w200';
+// Miniature Google Drive à la taille demandée (en pixels) : petites images = chargement rapide
+const vignette = (id, w) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + (w || 160);
+const VIGN = Math.round(64 * Math.min(window.devicePixelRatio || 1, 2));        // vignette de la liste (64 px affichés)
+const VIGN_FICHE = Math.round(88 * Math.min(window.devicePixelRatio || 1, 2));  // vignette des fiches (88 px affichés)
 const parseInterv = s => { const m = String(s).match(/^(.*) \((.*)\)$/); return m ? { nom: m[1], type: m[2] } : { nom: String(s), type: '' }; };
 
 async function rendreListe(recharger) {
@@ -673,7 +677,8 @@ function afficherListe() {
   const obs = (S.liste.obs || []).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
   if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation sur cette période.')); return; }
   obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
-    o.miniIds && o.miniIds[0] ? el('img', { class: 'vign', src: vignette(o.miniIds[0]), alt: '', loading: 'lazy' }) : null,
+    o.miniIds && o.miniIds[0] ? el('img', { class: 'vign zoomable', src: vignette(o.miniIds[0], VIGN), alt: '', loading: 'lazy',
+      onclick: ev => { ev.stopPropagation(); ouvrirPhoto(o.miniIds.map(id => ({ distant: id })), 0, ev.currentTarget); } }) : null,
     el('div', { class: 'corps' },
       el('div', { class: 'h' }, el('span', {}, o.date + ' ' + o.heure + ' · ' + (o.inspecteur || '')),
         el('span', { class: 'st ' + String(o.statut || 'Ouvert').split(' ')[0] }, o.statut || 'Ouvert')),
@@ -734,9 +739,11 @@ function formObservation(o) {
     const rendrePh = () => {
       tb.innerHTML = '';
       (o.miniIds || []).forEach((id, i) => tb.append(el('div', { class: 'thumb' + (suppr.has(i) ? ' suppr' : '') },
-        el('img', { src: vignette(id), alt: '' }),
+        el('img', { src: vignette(id, VIGN_FICHE), alt: '', class: 'zoomable', loading: 'lazy',
+          onclick: ev => ouvrirPhoto(o.miniIds.map(x => ({ distant: x })), i, ev.currentTarget) }),
         el('button', { type: 'button', onclick: () => { suppr.has(i) ? suppr.delete(i) : suppr.add(i); rendrePh(); } }, suppr.has(i) ? '↺' : '×'))));
-      ajout.forEach((p, i) => tb.append(el('div', { class: 'thumb' }, el('img', { src: p.url, alt: '' }),
+      ajout.forEach((p, i) => tb.append(el('div', { class: 'thumb' }, el('img', { src: p.url, alt: '', class: 'zoomable',
+          onclick: ev => ouvrirPhoto(ajout.map(a => ({ local: a.url })), i, ev.currentTarget) }),
         el('button', { type: 'button', onclick: () => { ajout.splice(i, 1); rendrePh(); } }, '×'))));
     };
     rendrePh();
@@ -746,6 +753,9 @@ function formObservation(o) {
     contenu.push(
       el('div', { class: 'grp' }, 'Intervenant(s)'), el('div', { class: 'ro' }, (o.intervenants || []).join('\n')),
       el('div', { class: 'grp' }, 'Observation'), el('div', { class: 'ro' }, o.observation || '—'),
+      (o.miniIds || []).length ? el('div', { class: 'thumbs' }, ...o.miniIds.map((id, i) => el('div', { class: 'thumb' },
+        el('img', { src: vignette(id, VIGN_FICHE), alt: '', class: 'zoomable', loading: 'lazy',
+          onclick: ev => ouvrirPhoto(o.miniIds.map(x => ({ distant: x })), i, ev.currentTarget) })))) : null,
       o.action ? el('div', { class: 'grp' }, 'Action à faire') : null, o.action ? el('div', { class: 'ro' }, o.action) : null,
       el('p', { class: 'muted small' }, "Seul l'auteur (" + (o.email || '?') + ") ou un administrateur peut modifier le contenu. Vous pouvez changer le statut."));
   }
@@ -1147,6 +1157,43 @@ document.addEventListener('pointerdown', () => {
 }, { passive: true, capture: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierVersion(); });
 window.addEventListener('online', verifierVersion);
+
+/* ------------------------------------------------------------------ */
+/* Visionneuse : agrandit une photo (au plus 4 fois la vignette touchée) */
+/* ------------------------------------------------------------------ */
+function ouvrirPhoto(photos, index, vign) {
+  const ref = vign && vign.getBoundingClientRect ? vign.getBoundingClientRect() : { width: 100, height: 100 };
+  let i = index;
+  const img = el('img', { alt: '' });
+  const compteur = el('div', { class: 'vis-cpt' });
+  const box = el('div', { id: 'visionneuse', onclick: e => { if (e.target === box || e.target === img) fermer(); } });
+  const dimensionner = () => {
+    // 4 fois la taille de la vignette au maximum, et jamais plus grand que l'écran
+    const maxW = Math.min(ref.width * 4, window.innerWidth * 0.94), maxH = Math.min(ref.height * 4, window.innerHeight * 0.84);
+    img.style.maxWidth = Math.round(maxW) + 'px'; img.style.maxHeight = Math.round(maxH) + 'px';
+    return Math.max(maxW, maxH);
+  };
+  const charger = () => {
+    const p = photos[i], taille = dimensionner();
+    // image distante : on ne demande à Google Drive que la résolution utile (≤ 800 px, la taille des miniatures stockées)
+    img.src = p.local || vignette(p.distant, Math.min(800, Math.round(taille * Math.min(window.devicePixelRatio || 1, 2))));
+    compteur.textContent = photos.length > 1 ? (i + 1) + ' / ' + photos.length : '';
+  };
+  const fermer = () => { box.remove(); document.removeEventListener('keydown', clavier); };
+  const aller = d => { i = (i + d + photos.length) % photos.length; charger(); };
+  const clavier = e => { if (e.key === 'Escape') fermer(); if (e.key === 'ArrowRight') aller(1); if (e.key === 'ArrowLeft') aller(-1); };
+  box.append(img, compteur, el('button', { class: 'vis-x', type: 'button', onclick: fermer }, '×'));
+  if (photos.length > 1) box.append(
+    el('button', { class: 'vis-nav g', type: 'button', onclick: e => { e.stopPropagation(); aller(-1); } }, '‹'),
+    el('button', { class: 'vis-nav d', type: 'button', onclick: e => { e.stopPropagation(); aller(1); } }, '›'));
+  // balayage gauche / droite sur téléphone
+  let x0 = null;
+  box.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  box.addEventListener('touchend', e => { if (x0 === null || photos.length < 2) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) aller(dx < 0 ? 1 : -1); x0 = null; });
+  document.addEventListener('keydown', clavier);
+  document.body.append(box);
+  charger();
+}
 
 /* ------------------------------------------------------------------ */
 /* Démarrage                                                           */

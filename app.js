@@ -477,7 +477,10 @@ document.querySelectorAll('.btn.mic').forEach(b => b.addEventListener('click', a
   demarrerEnregistrement(champ);
 }));
 
-async function demarrerEnregistrement(champ) {
+// opts (facultatif) : { ta: zone de texte, btn: bouton micro, boite: zone d'affichage du niveau, surAudio: fn(clip) }
+// sans opts : champs « obs » / « act » de l'écran de saisie
+async function demarrerEnregistrement(champ, opts) {
+  opts = opts || {};
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast("Ce navigateur ne permet pas l'enregistrement vocal");
   let flux;
   try { flux = await navigator.mediaDevices.getUserMedia({ audio: true }); }
@@ -485,8 +488,11 @@ async function demarrerEnregistrement(champ) {
 
   const mime = mimeAudio();
   const mr = new MediaRecorder(flux, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
-  const ta = $(champ);
-  const r = { champ, mr, flux, morceaux: [], t0: Date.now(), ta, base: ta.value, finals: '', sess: '', arret: false, srMort: false, niveauMax: 0 };
+  const ta = opts.ta || $(champ);
+  // Le texte dicté s'insère à la position du curseur (ou remplace la sélection) ; sans curseur placé : à la fin
+  const deb = memoCurseur(ta);
+  const r = { champ, surAudio: opts.surAudio, mr, flux, morceaux: [], t0: Date.now(), ta,
+    avant: ta.value.slice(0, deb[0]), apres: ta.value.slice(deb[1]), finals: '', sess: '', arret: false, srMort: false, niveauMax: 0 };
   // Indicateur de niveau du micro (montre que le son est bien capté)
   const piste = flux.getAudioTracks()[0];
   r.micro = piste ? piste.label : '';
@@ -498,7 +504,7 @@ async function demarrerEnregistrement(champ) {
     r.ac.createMediaStreamSource(flux).connect(an);
     const buf = new Float32Array(an.fftSize);
     const vu = el('div', { class: 'vu' }, el('i'), el('span', {}, r.micro ? 'Micro : ' + r.micro : ''));
-    $(champ + '-audios').prepend(vu);
+    (opts.boite || $(champ + '-audios')).prepend(vu);
     r.vu = vu;
     const boucle = () => {
       if (r.arret) return;
@@ -529,7 +535,7 @@ async function demarrerEnregistrement(champ) {
           if (ev.results[i].isFinal) fin += t + ' '; else inter += t;
         }
         r.sess = fin.trim();
-        ta.value = joindre(r.base, r.finals, r.sess, inter);
+        ta.value = inserer(r.avant, joindre(r.finals, r.sess, inter), r.apres).valeur;
       };
       sr.onerror = ev => { if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(ev.error)) r.srMort = true; };
       sr.onend = () => {
@@ -543,13 +549,43 @@ async function demarrerEnregistrement(champ) {
   } else r.srMort = true;
 
   Rec.actif = r;
-  const btn = document.querySelector('.btn.mic[data-field="' + champ + '"]');
+  const btn = opts.btn || document.querySelector('.btn.mic[data-field="' + champ + '"]');
+  r.btn = btn;
   btn.classList.add('rec');
   r.timer = setInterval(() => {
     const s = Math.round((Date.now() - r.t0) / 1000);
     btn.textContent = '⏹ ' + Math.floor(s / 60) + ':' + pad(s % 60);
   }, 500);
   btn.textContent = '⏹ 0:00';
+}
+
+// Position du curseur dans une zone de texte. Elle est mémorisée à chaque clic ou frappe,
+// car le bouton « Dicter » prend le focus. Sans curseur placé par l'utilisateur : fin du texte.
+function memoCurseur(ta) {
+  if (ta.dataset.curseur && document.activeElement !== ta) {
+    const [a, b] = ta.dataset.curseur.split(',').map(Number);
+    if (a <= ta.value.length && b <= ta.value.length) return [a, b];
+  }
+  if (document.activeElement === ta) return [ta.selectionStart, ta.selectionEnd];
+  return [ta.value.length, ta.value.length];
+}
+['select', 'keyup', 'click', 'input', 'focus', 'touchend'].forEach(ev => document.addEventListener(ev, e => {
+  const t = e.target;
+  if (!e.isTrusted) return;                 // seuls les gestes réels de l'utilisateur déplacent le curseur mémorisé
+  if (t && t.tagName === 'TEXTAREA') setTimeout(() => { t.dataset.curseur = t.selectionStart + ',' + t.selectionEnd; }, 0);
+}, true));
+// Insère un texte entre deux morceaux, avec les espaces qu'il faut
+function inserer(avant, texte, apres) {
+  const t = String(texte || '').trim();
+  if (!t) return { valeur: avant + apres, curseur: avant.length };
+  const a = avant && !/\s$/.test(avant) ? avant + ' ' : avant;
+  const b = apres && !/^[\s.,;:!?)]/.test(apres) ? ' ' + apres : apres;
+  return { valeur: a + t + b, curseur: (a + t).length };
+}
+function placerTexte(ta, r) {
+  ta.value = r.valeur;
+  ta.dataset.curseur = r.curseur + ',' + r.curseur;     // la dictée suivante continue juste après
+  if (document.activeElement === ta) { try { ta.setSelectionRange(r.curseur, r.curseur); } catch (e) { } }
 }
 
 // La dictée utilise le même flux micro que l'enregistrement quand le navigateur le permet (évite les conflits)
@@ -564,7 +600,7 @@ async function arreterEnregistrement() {
   const r = Rec.actif; if (!r) return;
   Rec.actif = null; r.arret = true;
   clearInterval(r.timer);
-  const btn = document.querySelector('.btn.mic[data-field="' + r.champ + '"]');
+  const btn = r.btn;
   btn.classList.remove('rec'); btn.textContent = '🎤 Dicter';
 
   if (r.sr) {
@@ -582,24 +618,28 @@ async function arreterEnregistrement() {
 
   const blob = new Blob(r.morceaux, { type: (r.mr.mimeType || 'audio/webm') });
   const duree = Math.round((Date.now() - r.t0) / 1000);
-  r.ta.value = joindre(r.base, r.finals);
+  placerTexte(r.ta, inserer(r.avant, r.finals, r.apres));
   if (blob.size > 0 && duree >= 1) {
-    S.draft[r.champ + 'Audio'].push({ blob, duree, mime: blob.type, url: URL.createObjectURL(blob) });
-    rendreAudios(r.champ);
+    const clip = { blob, duree, mime: blob.type, url: URL.createObjectURL(blob) };
+    if (r.surAudio) r.surAudio(clip);
+    else { S.draft[r.champ + 'Audio'].push(clip); rendreAudios(r.champ); }
   }
+  r.ta.dispatchEvent(new Event('input'));
   // Aucun texte reconnu sur le téléphone : transcription par le serveur si disponible
   if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur) {
     if (!navigator.onLine) {
       toast('Voix enregistrée. Hors ligne : le texte sera transcrit automatiquement à l\'envoi.', 4000);
     } else {
       const ph = r.ta.placeholder, avant = r.ta.value;
-      r.ta.value = ''; r.ta.placeholder = '⏳ Transcription en cours…'; r.ta.disabled = true;
+      const marque = inserer(r.avant, '⏳ transcription…', r.apres);
+      r.ta.value = marque.valeur; r.ta.placeholder = '⏳ Transcription en cours…'; r.ta.disabled = true;
       try {
         const j = await api('transcribe', { audio: { data: await blobVersB64(blob), mime: blob.type } });
-        r.ta.value = joindre(avant, j.texte || '');
+        placerTexte(r.ta, inserer(r.avant, j.texte || '', r.apres));
         if (!j.texte) toast('Aucune parole reconnue dans cet enregistrement');
       } catch (e) { r.ta.value = avant; toast('Transcription impossible : ' + e.message, 4500); }
       r.ta.disabled = false; r.ta.placeholder = ph;
+      r.ta.dispatchEvent(new Event('input'));
     }
   } else if (!r.finals && r.srMort && blob.size > 0) {
     toast("Voix enregistrée, mais la dictée n'a pas fonctionné sur cet appareil. Demandez à l'administrateur d'activer la transcription (clé Gemini).", 5000);
@@ -836,7 +876,24 @@ function formObservation(o) {
     const tObs = el('textarea', { rows: 4 }); tObs.value = o.observation || ''; tObs.addEventListener('input', () => { m.observation = tObs.value.trim(); });
     const tAct = el('textarea', { rows: 3 }); tAct.value = o.action || ''; tAct.addEventListener('input', () => { m.action = tAct.value.trim(); });
     const tLoc = el('input', { type: 'text' }); tLoc.value = o.localisation || ''; tLoc.addEventListener('input', () => { m.localisation = tLoc.value.trim(); });
-    contenu.push(el('label', {}, 'Observation', tObs), el('label', {}, 'Action à faire', tAct), el('label', {}, 'Localisation', tLoc));
+    // Dictée dans la fiche : le texte dicté s'ajoute à la fin du texte existant, la voix est jointe à l'observation
+    const clips = { obs: [], act: [] };
+    const zoneMicro = (cle, ta, titre) => {
+      const boite = el('div', { class: 'audios' });
+      const rendreClips = () => {
+        boite.querySelectorAll('.aud').forEach(x => x.remove());
+        clips[cle].forEach((c, k) => boite.append(el('div', { class: 'aud' }, el('audio', { controls: true, src: c.url, preload: 'metadata' }),
+          el('button', { class: 'x', type: 'button', onclick: () => { URL.revokeObjectURL(c.url); clips[cle].splice(k, 1); rendreClips(); } }, '×'))));
+      };
+      const btn = el('button', { type: 'button', class: 'btn mic small', onclick: async () => {
+        const id = 'fiche-' + cle;
+        if (Rec.actif) { const etait = Rec.actif.champ; await arreterEnregistrement(); if (etait === id) return; }
+        demarrerEnregistrement(id, { ta, btn, boite, surAudio: c => { clips[cle].push(c); rendreClips(); } });
+      } }, '🎤 Dicter');
+      return [el('div', { class: 'row between', style: 'margin-top:10px' }, el('b', {}, titre), btn), ta, boite];
+    };
+    m._clips = () => clips;
+    contenu.push(...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
     contenu.push(el('div', { class: 'grp' }, 'Priorité'), segm(['Normale', 'Urgente'], o.priorite || 'Normale', v => { m.priorite = v; }));
     // Photos
     const suppr = new Set(), ajout = [];
@@ -874,13 +931,21 @@ function formObservation(o) {
 
   const ok = el('button', { class: 'btn primary', onclick: async () => {
     if (!navigator.onLine) return toast('Modification impossible hors ligne');
-    const modif = Object.assign({}, m); delete modif._photos;
+    if (Rec.actif) await arreterEnregistrement();
+    const modif = Object.assign({}, m); delete modif._photos; delete modif._clips;
     if (droits && m.intervenants && !m.intervenants.length) return toast('Gardez au moins un intervenant');
     ok.disabled = true;
     try {
       if (droits) {
         const ph = m._photos();
         if (ph.suppr.length) modif.photosSuppr = ph.suppr;
+        const cl = m._clips();
+        for (const [cle, champ] of [['obs', 'audioObsAjout'], ['act', 'audioActAjout']]) {
+          if (cl[cle].length) {
+            modif[champ] = [];
+            for (const c of cl[cle]) modif[champ].push({ data: await blobVersB64(c.blob), mime: c.mime, duree: c.duree });
+          }
+        }
         if (ph.ajout.length) {
           toast('Envoi des photos…');
           modif.photosAjout = [];
@@ -1018,7 +1083,10 @@ function ouvrirModal(...contenu) {
   const box = $('modal-box'); box.innerHTML = ''; box.append(...contenu.filter(Boolean));
   $('modal').hidden = false;
 }
-function fermerModal() { $('modal').hidden = true; $('modal-box').innerHTML = ''; }
+function fermerModal() {
+  if (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') === 0) annulerEnregistrement();
+  $('modal').hidden = true; $('modal-box').innerHTML = '';
+}
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') fermerModal(); });
 
 function resumeOuvrages(codes) {
@@ -1183,14 +1251,14 @@ function annulerEnregistrement() {          // coupe le micro sans garder l'audi
   const r = Rec.actif; if (!r) return;
   Rec.actif = null; r.arret = true;
   clearInterval(r.timer);
-  const btn = document.querySelector('.btn.mic[data-field="' + r.champ + '"]');
+  const btn = r.btn;
   if (btn) { btn.classList.remove('rec'); btn.textContent = '🎤 Dicter'; }
   try { if (r.sr) r.sr.abort(); } catch (e) { }
   try { r.mr.ondataavailable = null; r.mr.onstop = null; r.mr.stop(); } catch (e) { }
   try { r.flux.getTracks().forEach(t => t.stop()); } catch (e) { }
   if (r.vu) r.vu.remove();
   if (r.ac) { try { r.ac.close(); } catch (e) { } }
-  r.ta.value = r.base;
+  r.ta.value = r.avant + r.apres;
 }
 function saisieEnCours() {
   const d = S.draft;

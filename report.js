@@ -13,7 +13,7 @@
     const pad = n => String(n).padStart(2, '0');
     const gen = opt.genere || new Date();
     const genTxt = pad(gen.getDate()) + '/' + pad(gen.getMonth() + 1) + '/' + gen.getFullYear() + ' à ' + pad(gen.getHours()) + ':' + pad(gen.getMinutes());
-    const periode = (!opt.au || opt.au === opt.du) ? 'Journée du ' + fr(opt.du) : 'Du ' + fr(opt.du) + ' au ' + fr(opt.au);
+    const periode = (!opt.au || opt.au === opt.du) ? 'Rapport du ' + fr(opt.du) : 'Rapport du ' + fr(opt.du) + ' au ' + fr(opt.au);
 
     const couleur = c => doc.setTextColor(c[0], c[1], c[2]);
     const police = (style, taille) => { doc.setFont('helvetica', style); doc.setFontSize(taille); };
@@ -58,21 +58,14 @@
     }
 
     /* ---------------- Page de garde / synthèse ---------------- */
+    // 1re ligne : « Rapport du jj/mm/aaaa au jj/mm/aaaa »
+    const titrePeriode = (!opt.au || opt.au === opt.du) ? 'Rapport du ' + fr(opt.du) : 'Rapport du ' + fr(opt.du) + ' au ' + fr(opt.au);
     police('bold', 18); couleur(NAVY);
-    doc.text('RAPPORT DES REMARQUES DE COORDINATION', M, y + 7);
+    doc.text(titrePeriode, M, y + 7);
     y += 12;
-    police('normal', 12); couleur(NOIR);
-    doc.text(String(opt.chantier || ''), M, y + 4); y += 7;
-    police('bold', 12); doc.text(periode, M, y + 4); y += 9;
-
+    police('bold', 12); couleur(NOIR);
+    doc.text('Remarques de coordination', M, y + 4); y += 10;
     const f = opt.filtres || {};
-    const filtres = [
-      ['Ouvrage', f.ouvrage || 'Tous'], ['Intervenant', f.intervenant || 'Tous'],
-      ['Observations', f.statut || 'Toutes'], ['Classement', f.tri || 'par date']
-    ];
-    filtres.forEach(([a, b]) => etiquette(a + ' :', b, M, W));
-    etiquette('Établi par :', (opt.auteur || '') + ' — le ' + genTxt, M, W);
-    y += 4;
 
     // Tableaux de synthèse : par intervenant, puis par ouvrage
     const compter = cle => {
@@ -105,7 +98,6 @@
       });
       y += 6;
     };
-    police('bold', 10); couleur(NAVY); doc.text('Total : ' + obs.length + ' observation(s)', M, y + 4); y += 8;
     tableau('Intervenant', compter(o => f.intervenant ? [f.intervenant] : ((o.noms && o.noms.length) ? o.noms : null)));
     const ordreOuv = []; obs.forEach(o => { if (ordreOuv.indexOf(o.ouvrage) < 0) ordreOuv.push(o.ouvrage); });
     tableau('Ouvrage', compter(o => [o.ouvrage]), ordreOuv);
@@ -181,16 +173,34 @@
       y += 2; doc.line(M, y, M + W, y); y += 5;
     });
 
+    /* ---------------- Critères du rapport (fin, petits caractères) ---------------- */
+    {
+      const crit = [
+        ['Ouvrage', f.ouvrage || 'Tous'], ['Intervenant', f.intervenant || 'Tous'],
+        ['Observations', f.statut || 'Toutes'], ['Classement', f.tri || 'par date']
+      ];
+      place(4 + Math.ceil(crit.length / 2) * 3.6);
+      police('bold', 7.5); couleur(GRIS);
+      doc.text('Critères du rapport', M, y + 2.6); y += 3.8;
+      for (let i = 0; i < crit.length; i += 2) {          // 2 critères par ligne
+        [crit[i], crit[i + 1]].filter(Boolean).forEach((c, k) => {
+          const x = M + k * (W / 2);
+          police('bold', 7.5); doc.text(c[0] + ' : ', x, y + 2.6);
+          const l = doc.getTextWidth(c[0] + ' : ');
+          police('normal', 7.5); doc.text(doc.splitTextToSize(String(c[1]), W / 2 - l - 2)[0], x + l, y + 2.6);
+        });
+        y += 3.6;
+      }
+    }
+
     /* ---------------- En-têtes et pieds de page ---------------- */
     const n = doc.internal.getNumberOfPages();
     for (let i = 1; i <= n; i++) {
       doc.setPage(i);
       police('normal', 8.5); couleur(GRIS);
-      doc.text(String(opt.chantier || ''), M, 11);
       doc.text('Remarques de coordination — ' + periode, PW - M, 11, { align: 'right' });
       doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.4); doc.line(M, 13.5, PW - M, 13.5);
       doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.2); doc.line(M, PH - 12, PW - M, PH - 12);
-      doc.text('Établi le ' + genTxt, M, PH - 7.5);
       police('bold', 9); couleur(NOIR);
       doc.text('Page ' + i + ' / ' + n, PW - M, PH - 7.5, { align: 'right' });
     }

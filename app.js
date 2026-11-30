@@ -1118,6 +1118,31 @@ $('btn-actualiser').addEventListener('click', async () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Détection d'une nouvelle version publiée sur GitHub                 */
+/* ------------------------------------------------------------------ */
+const numVersion = v => (String(v || '').match(/v\d+/) || [''])[0];
+let versionVue = '';                         // version déjà signalée (on ne répète pas la fenêtre)
+async function verifierVersion() {
+  if (!navigator.onLine) return;
+  try {
+    const t = await (await fetch('version.js?verif=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!m || m[1] === window.APP_VERSION) return;
+    $('btn-actualiser').classList.add('nouveau');
+    if (versionVue === m[1]) return;
+    versionVue = m[1];
+    $('maj-v').textContent = numVersion(m[1]);
+    $('maj').hidden = false;
+  } catch (e) { }
+}
+$('maj-plus-tard').addEventListener('click', () => { $('maj').hidden = true; });
+$('maj-ok').addEventListener('click', () => { $('maj').hidden = true; $('btn-actualiser').click(); });
+setTimeout(verifierVersion, 3000);
+setInterval(verifierVersion, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verifierVersion(); });
+window.addEventListener('online', verifierVersion);
+
+/* ------------------------------------------------------------------ */
 /* Démarrage                                                           */
 /* ------------------------------------------------------------------ */
 (function demarrer() {

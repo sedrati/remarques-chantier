@@ -124,3 +124,13 @@ label.check input{width:22px;height:22px}
 .combo-item mark{background:none;color:#111827;padding:0;font-weight:800}
 .combo-item.on{background:#eef1f7;font-weight:700}
 .combo-item.nouveau{color:var(--accent);font-weight:700}
+
+#maj{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:15;display:flex;justify-content:center;padding:0 10px}
+#maj .maj-box{background:var(--navy);color:#fff;border-radius:14px;padding:14px 16px;max-width:520px;width:100%;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#maj .maj-t{font-weight:800;font-size:16px}
+#maj .maj-d{font-size:14px;margin-top:4px;opacity:.9}
+#maj .btn{flex:1}
+#maj .btn:not(.primary){background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+#maj .btn.primary{background:var(--accent);border-color:var(--accent)}
+#btn-actualiser.nouveau{color:var(--accent)}
+#btn-actualiser.nouveau::after{content:'';position:absolute;top:6px;right:calc(50% - 16px);width:10px;height:10px;border-radius:5px;background:var(--warn);animation:pulse 1.2s infinite}

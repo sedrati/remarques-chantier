@@ -1,5 +1,5 @@
 /* Service worker : l'application s'ouvre même sans réseau (sous-sols) */
-const CACHE = 'remarques-v25';
+const CACHE = 'remarques-v26';
 const FICHIERS = ['./', 'index.html', 'style.css', 'config.js', 'version.js', 'app.js', 'report.js',
   'lib/jspdf.umd.min.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -14,7 +14,9 @@ self.addEventListener('activate', e => {
 // Réponse immédiate depuis le cache, mise à jour en arrière-plan
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  if (new URL(e.request.url).origin !== location.origin) return;
+  const u = new URL(e.request.url);
+  if (u.origin !== location.origin) return;
+  if (u.searchParams.has('verif')) return;   // vérification de version : toujours le réseau
   e.respondWith(caches.open(CACHE).then(async c => {
     const enCache = await c.match(e.request, { ignoreSearch: true });
     const reseau = fetch(e.request, { cache: 'no-cache' }).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => null);

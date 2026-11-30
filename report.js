@@ -62,9 +62,7 @@
     const titrePeriode = (!opt.au || opt.au === opt.du) ? 'Rapport du ' + fr(opt.du) : 'Rapport du ' + fr(opt.du) + ' au ' + fr(opt.au);
     police('bold', 18); couleur(NAVY);
     doc.text(titrePeriode, M, y + 7);
-    y += 12;
-    police('bold', 12); couleur(NOIR);
-    doc.text('Remarques de coordination', M, y + 4); y += 10;
+    y += 14;
     const f = opt.filtres || {};
 
     // Tableaux de synthèse : par intervenant, puis par ouvrage
@@ -198,7 +196,7 @@
     for (let i = 1; i <= n; i++) {
       doc.setPage(i);
       police('normal', 8.5); couleur(GRIS);
-      doc.text('Remarques de coordination — ' + periode, PW - M, 11, { align: 'right' });
+      doc.text(periode, PW - M, 11, { align: 'right' });
       doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.4); doc.line(M, 13.5, PW - M, 13.5);
       doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.2); doc.line(M, PH - 12, PW - M, PH - 12);
       police('bold', 9); couleur(NOIR);

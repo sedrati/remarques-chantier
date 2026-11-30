@@ -865,7 +865,7 @@ $('btn-pdf').addEventListener('click', async () => {
     await new Promise(res => setTimeout(res, 30));
     const libOuv = $('r-ouv').selectedOptions[0] ? $('r-ouv').selectedOptions[0].textContent : '';
     const doc = window.construireRapport(window.jspdf.jsPDF, obs, images, {
-      chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom,
+      chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom, tri,
       filtres: {
         ouvrage: filtres.ouvrage ? libOuv.replace(/^Tout : /, '') : '', intervenant: filtres.intervenant,
         statut: filtres.statut === 'nonleve' ? 'Non levées' : '',

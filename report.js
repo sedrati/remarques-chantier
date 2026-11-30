@@ -17,7 +17,7 @@
 
     const couleur = c => doc.setTextColor(c[0], c[1], c[2]);
     const police = (style, taille) => { doc.setFont('helvetica', style); doc.setFontSize(taille); };
-    const ligneH = taille => taille * 0.3528 * 1.35;     // pt -> mm avec interligne 1,35
+    const ligneH = (taille, il) => taille * 0.3528 * (il || 1.35);     // pt -> mm (interligne 1,35 par défaut)
 
     function place(h) {                       // saut de page si la hauteur h ne tient pas
       if (y + h > BAS) { doc.addPage(); y = HAUT; return true; }
@@ -25,9 +25,9 @@
     }
 
     // Paragraphe justifié (dernière ligne de chaque paragraphe alignée à gauche)
-    function justifie(texte, x, larg, taille) {
+    function justifie(texte, x, larg, taille, il) {
       police('normal', taille); couleur(NOIR);
-      const lh = ligneH(taille);
+      const lh = ligneH(taille, il);
       String(texte || '').replace(/\r/g, '').split(/\n+/).forEach(par => {
         par = par.trim(); if (!par) return;
         const lignes = doc.splitTextToSize(par, larg);
@@ -55,6 +55,25 @@
       const lignes = doc.splitTextToSize(String(valeur || '—'), larg - l);
       lignes.forEach((t, i) => { if (i) { y += 4.2; place(4.2); } doc.text(t, x + l, y + 3.2); });
       y += 4.6;
+    }
+
+    // Couples « libellé : valeur » en 8,5 pt, mis bout à bout sur la ligne puis renvoyés à la ligne suivante
+    function ligneInfos(X0, W0, couples) {
+      const M = X0, W = W0;
+      const T = 8.5, lh = 3.9, ecart = 6;
+      let x = M;
+      place(lh);
+      couples.forEach(([lib, val]) => {
+        police('bold', T); const wl = doc.getTextWidth(lib + ' ');
+        police('normal', T); const wv = doc.getTextWidth(String(val));
+        if (x > M && x + wl + wv > M + W) { y += lh; place(lh); x = M; }
+        police('bold', T); couleur(GRIS); doc.text(lib, x, y + 2.9);
+        police('normal', T); couleur(NOIR);
+        const lignes = doc.splitTextToSize(String(val), M + W - x - wl);
+        lignes.forEach((t, k) => { if (k) { y += lh; place(lh); } doc.text(t, k ? M : x + wl, y + 2.9); });
+        x = (lignes.length > 1 ? M + doc.getTextWidth(lignes[lignes.length - 1]) : x + wl + wv) + ecart;
+      });
+      y += lh;
     }
 
     /* ---------------- Page de garde / synthèse ---------------- */
@@ -101,33 +120,69 @@
     tableau('Ouvrage', compter(o => [o.ouvrage]), ordreOuv);
     y += 2;
 
-    /* ---------------- Observations ---------------- */
+    /* ---------------- Observations (hiérarchisées selon le classement) ---------------- */
+    // Niveaux de regroupement : par ouvrage -> Groupe > Ouvrage ; par intervenant -> Intervenant ; par date -> Jour
+    const IND = 5;                                   // décalage par niveau (≈ 3 caractères)
+    const tri = opt.tri || 'date';
+    const cles = o => tri === 'ouvrage' ? [o.groupe || 'Autres', o.ouvrage || '—']
+      : tri === 'intervenant' ? [(o.intervenants && o.intervenants[0]) || '—']
+      : [o.date];
+    const effectif = {};
+    obs.forEach(o => { const k = cles(o); k.forEach((_, d) => { const id = k.slice(0, d + 1).join('¦'); effectif[id] = (effectif[id] || 0) + 1; }); });
+    let prec = [];
+    const enTeteGroupe = (libelle, d, nb) => {
+      const x = M + d * IND, larg = W - d * IND;
+      place(d === 0 ? 48 : 42);                      // jamais un titre seul en bas de page
+      if (d === 0) {
+        police('bold', 12); couleur(NAVY);
+        doc.text(doc.splitTextToSize(libelle, larg - 30)[0], x, y + 4.6);
+        police('normal', 9); couleur(GRIS); doc.text(nb + ' observation' + (nb > 1 ? 's' : ''), x + larg, y + 4.6, { align: 'right' });
+        doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.5); doc.line(x, y + 6.4, x + larg, y + 6.4);
+        y += 9.5;
+      } else {
+        police('bold', 10.5); couleur(NAVY);
+        doc.text(doc.splitTextToSize(libelle, larg - 30)[0], x, y + 4);
+        police('normal', 8.5); couleur(GRIS); doc.text(nb + ' obs.', x + larg, y + 4, { align: 'right' });
+        doc.setDrawColor(170, 178, 194); doc.setLineWidth(0.3); doc.line(x, y + 5.6, x + larg, y + 5.6);
+        y += 8;
+      }
+    };
     obs.forEach((o, n) => {
+      const k = cles(o);
+      let change = false;
+      k.forEach((lib, d) => {
+        if (change || prec[d] !== lib) { change = true; enTeteGroupe(lib, d, effectif[k.slice(0, d + 1).join('¦')]); }
+      });
+      prec = k;
+      const X = M + k.length * IND, LW = W - k.length * IND;   // observation décalée sous son groupe
       place(34);
       // Bandeau titre
-      doc.setFillColor(232, 234, 239); doc.rect(M, y, W, 8, 'F');
+      doc.setFillColor(232, 234, 239); doc.rect(X, y, LW, 8, 'F');
       doc.setFillColor(o.priorite === 'Urgente' ? ROUGE[0] : NAVY[0], o.priorite === 'Urgente' ? ROUGE[1] : NAVY[1], o.priorite === 'Urgente' ? ROUGE[2] : NAVY[2]);
-      doc.rect(M, y, 1.6, 8, 'F');
+      doc.rect(X, y, 1.6, 8, 'F');
       police('bold', 10.5); couleur(NAVY);
-      const zone = [o.ouvrage, o.niveau].filter(Boolean).join(' · ');
-      doc.text('N° ' + (n + 1) + '   ' + o.date + ' à ' + o.heure + '   ' + zone, M + 4, y + 5.4);
+      // ce qui figure déjà dans le titre du groupe n'est pas répété
+      const zone = [tri === 'ouvrage' ? '' : o.ouvrage, o.niveau].filter(Boolean).join(' · ');
+      const quand = tri === 'date' ? o.heure : o.date + ' à ' + o.heure;
+      doc.text('N° ' + (n + 1) + '   ' + quand + (zone ? '   ' + zone : ''), X + 4, y + 5.4);
       const droite = (o.priorite === 'Urgente' ? 'URGENT   ' : '') + (o.statut || '');
       if (o.priorite === 'Urgente') couleur(ROUGE);
-      doc.text(droite, M + W - 3, y + 5.4, { align: 'right' });
+      doc.text(droite, X + LW - 3, y + 5.4, { align: 'right' });
       y += 10;
 
-      etiquette('Intervenant(s) :', (o.intervenants || []).join(' ; ') || '—', M, W);
-      etiquette('Inspecteur :', (o.inspecteur || '') + (o.email ? ' (' + o.email + ')' : ''), M, W);
-      if (o.localisation) etiquette('Localisation :', o.localisation, M, W);
-      y += 1;
+      // Intervenant(s), inspecteur (sans email) et localisation regroupés sur une même ligne si la place le permet
+      ligneInfos(X, LW, [['Intervenant(s) :', (o.intervenants || []).join(' ; ') || '—'], ['Inspecteur :', o.inspecteur || ''],
+        o.localisation ? ['Localisation :', o.localisation] : null].filter(Boolean));
+      y += 0.8;
 
-      police('bold', 10); couleur(NAVY); place(6); doc.text('Observation', M, y + 3.6); y += 5.5;
-      justifie(o.observation || '(voir enregistrement vocal)', M, W, 10);
-      y += 1.5;
+      // Titres plus petits, corps à interligne resserré
+      police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Observation', X, y + 2.9); y += 3.9;
+      justifie(o.observation || '(voir enregistrement vocal)', X, LW, 9.5, 1.18);
+      y += 1;
       if (o.action) {
-        police('bold', 10); couleur(NAVY); place(6); doc.text('Action à faire', M, y + 3.6); y += 5.5;
-        justifie(o.action, M, W, 10);
-        y += 1.5;
+        police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Action à faire', X, y + 2.9); y += 3.9;
+        justifie(o.action, X, LW, 9.5, 1.18);
+        y += 1;
       }
 
       // Liens vers les enregistrements vocaux
@@ -137,12 +192,12 @@
       if (liens.length) {
         place(6);
         police('bold', 9); couleur(GRIS);
-        doc.text('Enregistrements vocaux :', M, y + 3.4);
-        let x = M + doc.getTextWidth('Enregistrements vocaux :') + 3;
+        doc.text('Enregistrements vocaux :', X, y + 3.4);
+        let x = X + doc.getTextWidth('Enregistrements vocaux :') + 3;
         police('normal', 9); doc.setTextColor(26, 86, 170);
         liens.forEach(([lib, u]) => {
           const tt = 'Écouter : ' + lib;
-          if (x + doc.getTextWidth(tt) > M + W) { y += 4.6; place(5); x = M; }
+          if (x + doc.getTextWidth(tt) > X + LW) { y += 4.6; place(5); x = X; }
           doc.textWithLink(tt, x, y + 3.4, { url: u });
           x += doc.getTextWidth(tt) + 5;
         });
@@ -152,7 +207,7 @@
       // Photos (3 max par ligne)
       const ph = (o.miniIds || []).map(id => images[id]).filter(Boolean).slice(0, 3);
       if (ph.length) {
-        const gap = 4, cw = (W - 2 * gap) / 3, ch = 58;
+        const gap = 4, cw = (LW - 2 * gap) / 3, ch = 58;
         const dims = ph.map(src => {
           let p; try { p = doc.getImageProperties(src); } catch (e) { return null; }
           const r = Math.min(cw / p.width, ch / p.height);
@@ -160,7 +215,7 @@
         }).filter(Boolean);
         const hmax = Math.max.apply(null, dims.map(d => d.h).concat([0]));
         place(hmax + 3);
-        let x = M;
+        let x = X;
         dims.forEach(d => {
           try { doc.addImage(d.src, 'JPEG', x + (cw - d.w) / 2, y, d.w, d.h, undefined, 'FAST'); } catch (e) { }
           x += cw + gap;
@@ -168,7 +223,7 @@
         y += hmax + 3;
       }
       doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.3);
-      y += 2; doc.line(M, y, M + W, y); y += 5;
+      y += 2; doc.line(X, y, X + LW, y); y += 5;
     });
 
     /* ---------------- Critères du rapport (fin, petits caractères) ---------------- */

@@ -23,16 +23,21 @@ function ecrire(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catc
 /* ------------------------------------------------------------------ */
 /* File d'attente hors ligne (IndexedDB)                              */
 /* ------------------------------------------------------------------ */
+// Base locale : « attente » = observations non envoyées ; « photos » = cache des miniatures (id Drive -> image)
+let dbPromesse;
+const baseLocale = () => dbPromesse || (dbPromesse = new Promise((res, rej) => {
+  const r = indexedDB.open('remarques', 2);
+  r.onupgradeneeded = () => {
+    const d = r.result;
+    if (!d.objectStoreNames.contains('attente')) d.createObjectStore('attente', { keyPath: 'id' });
+    if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
+  };
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+}));
 const Q = (() => {
-  let dbp;
-  const db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('remarques', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('attente', { keyPath: 'id' });
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  }));
   const tx = async (mode, fn) => {
-    const d = await db();
+    const d = await baseLocale();
     return new Promise((res, rej) => {
       const t = d.transaction('attente', mode);
       const st = t.objectStore('attente');
@@ -48,6 +53,94 @@ const Q = (() => {
     count: () => tx('readonly', s => s.count())
   };
 })();
+
+// Cache des photos : une miniature ne change jamais une fois enregistrée, on la garde sur l'appareil
+const CachePhotos = (() => {
+  const MAX = 1500;                          // ≈ 100 à 150 Mo au plus ; les plus anciennes sont retirées au-delà
+  const tx = async (mode, fn) => {
+    const d = await baseLocale();
+    return new Promise((res, rej) => {
+      const t = d.transaction('photos', mode), req = fn(t.objectStore('photos'));
+      t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    lire: async ids => {
+      const out = {};
+      try {
+        const d = await baseLocale();
+        await new Promise(res => {
+          const st = d.transaction('photos', 'readonly').objectStore('photos');
+          let n = ids.length; if (!n) return res();
+          ids.forEach(id => { const q = st.get(id); q.onsuccess = () => { if (q.result) out[id] = q.result.data; if (!--n) res(); }; q.onerror = () => { if (!--n) res(); }; });
+        });
+      } catch (e) { }
+      return out;
+    },
+    ecrire: async images => {
+      try {
+        const t = Date.now();
+        await tx('readwrite', st => { Object.entries(images).forEach(([id, data]) => st.put({ id, data, t })); return null; });
+        const n = await tx('readonly', st => st.count());
+        if (n > MAX) {                       // purge des plus anciennes
+          const toutes = await tx('readonly', st => st.getAll());
+          toutes.sort((a, b) => a.t - b.t).slice(0, n - MAX).forEach(x => tx('readwrite', st => st.delete(x.id)));
+        }
+      } catch (e) { }
+    },
+    suppr: id => tx('readwrite', st => st.delete(id)).catch(() => { }),
+    compter: () => tx('readonly', st => st.count()).catch(() => 0),
+    vider: () => tx('readwrite', st => st.clear())
+  };
+})();
+// Vérifie qu'une image (data URL) est lisible par le navigateur
+const imageValide = data => new Promise(res => {
+  if (!data || String(data).indexOf('data:image') !== 0 || String(data).length < 200) return res(false);
+  const im = new Image(); im.onload = () => res(im.naturalWidth > 0); im.onerror = () => res(false); im.src = data;
+});
+// Dernier recours : lecture directe de la miniature sur Google Drive (fichiers partagés par lien)
+const imageDepuisDrive = id => new Promise(res => {
+  const im = new Image(); im.crossOrigin = 'anonymous';
+  const fin = setTimeout(() => res(null), 15000);
+  im.onload = () => {
+    clearTimeout(fin);
+    try { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+      c.getContext('2d').drawImage(im, 0, 0); res(c.toDataURL('image/jpeg', 0.8)); } catch (e) { res(null); }
+  };
+  im.onerror = () => { clearTimeout(fin); res(null); };
+  im.src = vignette(id, 800) + '&r=' + Date.now();
+});
+// Obtient les images d'un rapport : cache de l'appareil -> serveur (2 essais) -> Google Drive en direct
+async function obtenirImages(ids, info) {
+  const images = {};
+  const cache = await CachePhotos.lire(ids);
+  await Promise.all(Object.entries(cache).map(async ([id, data]) => {
+    if (await imageValide(data)) images[id] = data; else CachePhotos.suppr(id);    // copie abîmée : on la retélécharge
+  }));
+  const enCache = Object.keys(images).length;
+  const nouvelles = {};
+  const demander = async lot => { try { return (await api('images', { ids: lot })).images || {}; } catch (e) { return {}; } };
+  for (let essai = 1; essai <= 2; essai++) {
+    const manquantes = ids.filter(id => !images[id]);
+    if (!manquantes.length) break;
+    const taille = essai === 1 ? 12 : 1;               // 2e essai : une par une
+    for (let i = 0; i < manquantes.length; i += taille) {
+      info('Téléchargement des photos… ' + Math.min(i + taille, manquantes.length) + ' / ' + manquantes.length +
+        (enCache ? ' (' + enCache + ' déjà en cache)' : '') + (essai > 1 ? ' — nouvel essai' : ''));
+      const recues = await demander(manquantes.slice(i, i + taille));
+      for (const [id, data] of Object.entries(recues)) if (await imageValide(data)) { images[id] = data; nouvelles[id] = data; }
+    }
+  }
+  for (const id of ids.filter(id => !images[id])) {   // dernier recours : Google Drive directement
+    info('Récupération directe sur Google Drive…');
+    const data = await imageDepuisDrive(id);
+    if (data && await imageValide(data)) { images[id] = data; nouvelles[id] = data; }
+  }
+  if (Object.keys(nouvelles).length) CachePhotos.ecrire(nouvelles);
+  return { images, introuvables: ids.filter(id => !images[id]).length };
+}
+
+const blobVersDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
 
 /* ------------------------------------------------------------------ */
 /* Utilitaires                                                         */
@@ -123,6 +216,7 @@ function afficher(v) {
     b.dataset.v === v || (v === 'v-zone' && b.id === 'btn-home')));
   if (v === 'v-liste') rendreListe();
   if (v === 'v-rapport') initRapportListes();
+  if (v === 'v-reglages') majInfoCache();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#nav button[data-v]').forEach(b => b.addEventListener('click', () => {
@@ -580,6 +674,14 @@ async function synchroniser(bavard) {
       const obs = Object.assign({}, it, { photos, audioObs: await b64liste(it.obsAudio), audioAct: await b64liste(it.actAudio) });
       delete obs.obsAudio; delete obs.actAudio;
       const r = await api('save', { obs });
+      // les miniatures de ses propres photos vont directement dans le cache : pas de téléchargement au rapport
+      if (r.miniIds && r.miniIds.length) {
+        const im = {};
+        for (let k = 0; k < r.miniIds.length && k < (it.photos || []).length; k++) {
+          try { im[r.miniIds[k]] = await blobVersDataURL(it.photos[k].mini); } catch (e) { }
+        }
+        CachePhotos.ecrire(im);
+      }
       await Q.del(it.id);
       const hist = lire('rc_hist', []);
       const h = hist.find(x => x.id === it.id);
@@ -633,6 +735,16 @@ function initListeOuvrages() {
 }
 // Miniature Google Drive à la taille demandée (en pixels) : petites images = chargement rapide
 const vignette = (id, w) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + (w || 160);
+// Une image Drive qui ne s'affiche pas est rechargée (2 essais), puis remplacée par la copie du cache si elle existe
+document.addEventListener('error', async e => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement) || im.src.indexOf('drive.google.com/thumbnail') < 0) return;
+  const n = Number(im.dataset.essais || 0);
+  const id = decodeURIComponent((im.src.match(/[?&]id=([^&]+)/) || [])[1] || '');
+  if (n < 2) { im.dataset.essais = n + 1; setTimeout(() => { im.src = im.src.replace(/&r=\d+/, '') + '&r=' + Date.now(); }, 800 * (n + 1)); return; }
+  const c = id ? (await CachePhotos.lire([id]))[id] : null;
+  if (c) im.src = c;
+}, true);
 const VIGN = Math.round(64 * Math.min(window.devicePixelRatio || 1, 2));        // vignette de la liste (64 px affichés)
 const VIGN_FICHE = Math.round(88 * Math.min(window.devicePixelRatio || 1, 2));  // vignette des fiches (88 px affichés)
 const parseInterv = s => { const m = String(s).match(/^(.*) \((.*)\)$/); return m ? { nom: m[1], type: m[2] } : { nom: String(s), type: '' }; };
@@ -863,13 +975,11 @@ $('btn-pdf').addEventListener('click', async () => {
     if (tri === 'ouvrage') obs = obs.slice().sort((a, b) => ((rang[a.ouvrage] ?? 999) - (rang[b.ouvrage] ?? 999)) || a.t - b.t);
     if (tri === 'intervenant') obs = obs.slice().sort((a, b) => String(a.noms[0] || '').localeCompare(String(b.noms[0] || '')) || a.t - b.t);
 
-    const images = {};
+    let images = {}, introuvables = 0;
     if ($('r-photos').checked) {
-      const ids = obs.flatMap(o => o.miniIds.slice(0, 3));
-      for (let i = 0; i < ids.length; i += 12) {
-        prog.textContent = 'Chargement des photos… ' + Math.min(i + 12, ids.length) + ' / ' + ids.length;
-        Object.assign(images, (await api('images', { ids: ids.slice(i, i + 12) })).images);
-      }
+      const ids = Array.from(new Set(obs.flatMap(o => o.miniIds.slice(0, 3))));
+      const r = await obtenirImages(ids, t => { prog.textContent = t; });
+      images = r.images; introuvables = r.introuvables;
     }
     prog.textContent = 'Mise en page du PDF…';
     await new Promise(res => setTimeout(res, 30));
@@ -886,7 +996,8 @@ $('btn-pdf').addEventListener('click', async () => {
     const nom = ('Remarques_' + du + (au !== du ? '_au_' + au : '') + suffixe).replace(/[^\w\-]+/g, '_') + '.pdf';
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
-    prog.textContent = obs.length + ' observation(s) — ' + doc.internal.getNumberOfPages() + ' page(s)';
+    prog.textContent = obs.length + ' observation(s) — ' + doc.internal.getNumberOfPages() + ' page(s)' +
+      (introuvables ? ' — ' + introuvables + ' photo(s) introuvable(s) sur le serveur' : '');
     out.append(el('a', { class: 'btn primary', href: url, download: nom, target: '_blank' }, 'Ouvrir / télécharger'));
     const fichier = new File([blob], nom, { type: 'application/pdf' });
     if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
@@ -1198,6 +1309,11 @@ function ouvrirPhoto(photos, index, vign) {
 /* ------------------------------------------------------------------ */
 /* Démarrage                                                           */
 /* ------------------------------------------------------------------ */
+async function majInfoCache() { const n = await CachePhotos.compter(); $('s-cache').textContent = n + ' photo' + (n > 1 ? 's' : ''); }
+$('btn-vider-cache').addEventListener('click', async () => {
+  if (!confirm('Vider le cache des photos de cet appareil ? Elles seront retéléchargées au prochain rapport. Aucune photo n\'est supprimée de Google Drive.')) return;
+  await CachePhotos.vider(); majInfoCache(); toast('Cache des photos vidé');
+});
 (function demarrer() {
   $('s-version').textContent = window.APP_VERSION || '?';
   // Numéro de version (sans la date) à la suite du titre : « Remarques de coordination v17 »

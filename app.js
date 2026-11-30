@@ -944,33 +944,51 @@ function formUtilisateur(u) {
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), ok));
 }
 
+// Champ « type d'intervention » : la liste n'affiche que les types contenant le texte saisi
+// (sans tenir compte des majuscules ni des accents) et propose de créer un nouveau type.
+function comboType(types, initial) {
+  const champ = el('input', { type: 'text', value: initial || '', placeholder: 'Tapez pour filtrer ou créer un type', autocomplete: 'off' });
+  const liste = el('div', { class: 'combo-liste', hidden: true });
+  const surligner = (t, q) => {
+    if (!q) return [t];
+    const k = norm(t).indexOf(norm(q));
+    if (k < 0) return [t];
+    return [t.slice(0, k), el('mark', {}, t.slice(k, k + q.length)), t.slice(k + q.length)];
+  };
+  const choisir = v => { champ.value = v; liste.hidden = true; champ.blur(); };
+  const rendre = () => {
+    const q = champ.value.trim();
+    const trouves = types.filter(t => !q || norm(t).indexOf(norm(q)) >= 0);
+    liste.innerHTML = '';
+    trouves.forEach(t => liste.append(el('button', { type: 'button', class: 'combo-item' + (norm(t) === norm(q) ? ' on' : ''),
+      onpointerdown: e => e.preventDefault(), onclick: () => choisir(t) }, ...surligner(t, q))));
+    if (q && !types.some(t => norm(t) === norm(q)))
+      liste.append(el('button', { type: 'button', class: 'combo-item nouveau', onpointerdown: e => e.preventDefault(),
+        onclick: () => choisir(q) }, '➕ Créer le type « ' + q + ' »'));
+    if (!liste.children.length) liste.append(el('div', { class: 'muted small', style: 'padding:8px' }, 'Aucun type'));
+    liste.hidden = false;
+  };
+  champ.addEventListener('focus', rendre);
+  champ.addEventListener('input', rendre);
+  champ.addEventListener('blur', () => setTimeout(() => { liste.hidden = true; }, 150));
+  return {
+    champ, liste,
+    // un type saisi identique à un type existant (casse/accents) reprend l'existant
+    get value() { const v = champ.value.trim(); return types.find(t => norm(t) === norm(v)) || v; }
+  };
+}
+
 // Fiche intervenant : nom, type d'intervention, ouvrages concernés (cases à cocher par groupe)
 // depuisChantier = ajout rapide par un inspecteur (pré-coche l'ouvrage en cours et le sélectionne)
 function formIntervenant(i, depuisChantier) {
   const s = S.session;
   const nom = el('input', { type: 'text', value: i ? i.nom : '', placeholder: "Nom de l'intervenant", autocapitalize: 'characters', list: 'dl-noms' });
   const dlNoms = el('datalist', { id: 'dl-noms' }, ...nomsIntervenants().map(n => el('option', { value: n })));
-  // Type d'intervention : liste des types déjà utilisés + « Nouveau type… »
+  // Type d'intervention : champ de saisie avec liste qui se réduit au fil de la frappe
   const types = Array.from(new Set((S.ref.intervenants || []).map(x => String(x.type || '').trim()).filter(Boolean)))
     .sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
-  const NOUVEAU = '__nouveau__';
-  const choixType = el('select', {},
-    el('option', { value: '' }, '— Choisir un type —'),
-    ...types.map(t => el('option', { value: t }, t)),
-    el('option', { value: NOUVEAU }, '➕ Nouveau type…'));
-  const nouveauType = el('input', { type: 'text', placeholder: 'Nom du nouveau type (ex. Câblage fibre optique)' });
-  const nouveauWrap = el('label', {}, 'Nouveau type', nouveauType);
-  choixType.value = i ? (types.indexOf(i.type) >= 0 ? i.type : NOUVEAU) : '';
-  if (i && choixType.value === NOUVEAU) nouveauType.value = i.type;
-  const majType = () => { nouveauWrap.hidden = choixType.value !== NOUVEAU; if (!nouveauWrap.hidden) nouveauType.focus(); };
-  choixType.addEventListener('change', majType);
-  nouveauWrap.hidden = choixType.value !== NOUVEAU;
-  // valeur finale ; un « nouveau » type identique à un type existant (casse/accents) reprend l'existant
-  const type = { get value() {
-    if (choixType.value !== NOUVEAU) return choixType.value;
-    const v = nouveauType.value.trim();
-    return types.find(t => norm(t) === norm(v)) || v;
-  } };
+  const combo = comboType(types, i ? i.type : '');
+  const type = combo;
   const coches = {};
   const sel = new Set(i ? i.ouvrages : (depuisChantier && s ? [s.ouvrage] : []));
   const boite = el('div', {});
@@ -1021,7 +1039,7 @@ function formIntervenant(i, depuisChantier) {
 
   ouvrirModal(el('h3', {}, i ? "Modifier l'intervenant" : 'Nouvel intervenant'),
     el('label', {}, 'Nom', nom), dlNoms,
-    el('label', {}, "Type d'intervention", choixType), nouveauWrap,
+    el('label', {}, "Type d'intervention", combo.champ), combo.liste,
     el('div', { class: 'grp' }, 'Ouvrages concernés'), boite,
     el('p', { class: 'muted small' }, "Un même intervenant peut avoir plusieurs lignes, une par type d'intervention (ex. TIGRE : gros œuvre, piscines privées)."),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));

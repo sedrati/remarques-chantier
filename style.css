@@ -116,3 +116,11 @@ label.check input{width:22px;height:22px}
 
 .periode{margin-top:10px;font-weight:700;color:var(--navy)}
 [data-raccourci]{cursor:pointer}
+
+.combo-liste{border:1px solid var(--line);border-radius:10px;margin-top:-4px;max-height:240px;overflow:auto;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.08)}
+.combo-item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eef0f3;background:#fff;padding:11px 12px;font:inherit;font-size:15px}
+.combo-item:last-child{border-bottom:0}
+.combo-item{font-weight:400;color:#4b5563}
+.combo-item mark{background:none;color:#111827;padding:0;font-weight:800}
+.combo-item.on{background:#eef1f7;font-weight:700}
+.combo-item.nouveau{color:var(--accent);font-weight:700}

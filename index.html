@@ -143,10 +143,21 @@
       <h2>Observations</h2>
       <button id="btn-sync" class="btn small">Synchroniser</button>
     </div>
-    <div class="seg full" id="l-filtre">
-      <button data-v="session" class="on">Inspection en cours</button>
-      <button data-v="tout">Tout l'historique</button>
+    <div class="seg full" id="l-periode">
+      <button data-v="1">Aujourd'hui</button>
+      <button data-v="7" class="on">7 jours</button>
+      <button data-v="30">30 jours</button>
+      <button data-v="0">Tout</button>
     </div>
+    <div class="row wrap" style="margin-bottom:6px">
+      <select id="l-ouv" class="f1"></select>
+    </div>
+    <div class="row">
+      <input id="l-q" type="text" class="f1" placeholder="Rechercher (texte, intervenant, ouvrage…)">
+    </div>
+    <label class="check"><input id="l-miennes" type="checkbox"> Mes observations seulement</label>
+    <div id="liste-attente"></div>
+    <p id="l-info" class="muted small center"></p>
     <div id="liste"></div>
   </section>
 

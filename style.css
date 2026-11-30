@@ -103,3 +103,13 @@ label.check input{width:22px;height:22px}
 .ichip.mo{border-style:dashed}
 .search{margin-bottom:8px}
 .modal-list{max-height:55vh;overflow:auto}
+
+.item{cursor:pointer;display:flex;gap:10px}
+.item .corps{flex:1;min-width:0}
+.item .vign{width:64px;height:64px;border-radius:8px;object-fit:cover;background:#e5e7eb;flex:0 0 64px}
+.item .txt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.st{font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;background:#e8eaef;color:var(--navy)}
+.st.Levé{background:#e6f4ea;color:var(--ok)}.st.En{background:#fff1e6;color:var(--accent)}
+.item.Levé{border-left-color:var(--ok)}.item.Ouvert{border-left-color:var(--navy)}.item.En{border-left-color:var(--accent)}
+.ro{background:#f6f7f9;border-radius:8px;padding:8px 10px;margin:4px 0 8px;white-space:pre-wrap}
+.thumb.suppr{opacity:.3}

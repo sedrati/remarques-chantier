@@ -208,7 +208,7 @@ async function chargerReferentiel(bavard) {
   } catch (e) { if (bavard) throw e; }
 }
 function majListes() {
-  rendreZone();
+  rendreZone(); initListeOuvrages();
   if (S.session) rendreSaisie();
   initRapportListes();
   if (S.user && S.user.role === 'Admin') rendreAdmin();
@@ -607,26 +607,183 @@ setInterval(() => synchroniser(), 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { synchroniser(); chargerReferentiel(); } });
 
 /* ------------------------------------------------------------------ */
-/* Liste                                                               */
+/* Liste : observations du registre (tous appareils) + en attente      */
 /* ------------------------------------------------------------------ */
-document.querySelectorAll('#l-filtre button').forEach(b => b.addEventListener('click', () => {
-  S.filtreListe = b.dataset.v;
-  document.querySelectorAll('#l-filtre button').forEach(x => x.classList.toggle('on', x === b));
-  rendreListe();
+S.liste = lire('rc_liste', { obs: [], quand: '' });
+const L = { jours: 7 };
+document.querySelectorAll('#l-periode button').forEach(b => b.addEventListener('click', () => {
+  L.jours = Number(b.dataset.v);
+  document.querySelectorAll('#l-periode button').forEach(x => x.classList.toggle('on', x === b));
+  rendreListe(true);
 }));
-function rendreListe() {
-  let hist = lire('rc_hist', []).slice().reverse();
-  if (S.filtreListe === 'session') hist = hist.filter(h => S.session && h.session === S.session.id);
+$('l-miennes').addEventListener('change', () => rendreListe(true));
+$('l-ouv').addEventListener('change', () => rendreListe(true));
+$('l-q').addEventListener('input', () => afficherListe());
+function initListeOuvrages() {
+  const so = $('l-ouv'), k = so.value; so.innerHTML = '';
+  so.append(el('option', { value: '' }, 'Tous les ouvrages'));
+  groupesOuvrages().forEach(g => {
+    const og = el('optgroup', { label: g.nom });
+    if (g.ouvrages.length > 1) og.append(el('option', { value: 'G:' + g.nom }, 'Tout : ' + g.nom));
+    g.ouvrages.forEach(o => og.append(el('option', { value: o.code }, o.libelle)));
+    so.append(og);
+  });
+  so.value = k;
+}
+const vignette = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w200';
+const parseInterv = s => { const m = String(s).match(/^(.*) \((.*)\)$/); return m ? { nom: m[1], type: m[2] } : { nom: String(s), type: '' }; };
+
+async function rendreListe(recharger) {
+  // 1. Observations encore sur l'appareil (pas encore envoyées)
+  const att = $('liste-attente'); att.innerHTML = '';
+  let enAttente = [];
+  try { enAttente = (await Q.all()).sort((a, b) => b.horodatage.localeCompare(a.horodatage)); } catch (e) { }
+  if (enAttente.length) {
+    att.append(el('div', { class: 'step' }, '⏳ En attente d\'envoi (' + enAttente.length + ')'));
+    enAttente.forEach(it => att.append(el('div', { class: 'item attente' },
+      el('div', { class: 'corps' },
+        el('div', { class: 'h' }, el('span', {}, frDateHeure(new Date(it.horodatage))), el('span', {}, 'sur cet appareil')),
+        el('div', { class: 'z' }, (it.ouvrageLib || '') + (it.niveau ? ' · ' + it.niveau : '') + ' — ' + (it.intervenants || []).map(i => i.nom).join(', ')),
+        el('div', { class: 'txt' }, it.observation || '(message vocal / photo)'),
+        el('div', { class: 'row', style: 'margin-top:6px' },
+          el('button', { class: 'btn small danger', onclick: async ev => {
+            ev.stopPropagation();
+            if (!confirm('Supprimer cette observation non envoyée ? Elle sera définitivement perdue.')) return;
+            await Q.del(it.id); ecrire('rc_hist', lire('rc_hist', []).filter(h => h.id !== it.id));
+            majReseau(); rendreListe();
+          } }, 'Supprimer'))))));
+  }
+  // 2. Registre partagé
+  if (recharger !== false && navigator.onLine && S.user) {
+    $('l-info').textContent = 'Chargement…';
+    try {
+      const r = await api('list', { jours: L.jours, miennes: $('l-miennes').checked, ouvrage: $('l-ouv').value });
+      S.liste = { obs: r.observations, quand: frDateHeure(new Date()) };
+      ecrire('rc_liste', S.liste);
+      $('l-info').textContent = '';
+    } catch (e) { $('l-info').textContent = 'Liste non mise à jour : ' + e.message; }
+  } else if (!navigator.onLine) {
+    $('l-info').textContent = 'Hors ligne — liste du ' + (S.liste.quand || '?');
+  }
+  afficherListe();
+}
+function afficherListe() {
   const l = $('liste'); l.innerHTML = '';
-  if (!hist.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation.')); return; }
-  hist.forEach(h => l.append(el('div', { class: 'item ' + h.statut },
-    el('div', { class: 'h' }, el('span', {}, frDateHeure(new Date(h.t))),
-      el('span', {}, h.statut === 'ok' ? '✓ envoyée' : '⏳ en attente')),
-    el('div', { class: 'z' }, (h.zone || '') + (h.interv ? ' — ' + h.interv : (h.entreprise ? ' — ' + h.entreprise : ''))),
-    h.prio === 'Urgente' ? el('div', { class: 'u' }, 'URGENT') : null,
-    el('div', {}, h.obs),
-    h.act ? el('div', { class: 'muted' }, '→ ' + h.act) : null,
-    h.nPhotos ? el('div', { class: 'muted small' }, h.nPhotos + ' photo(s)') : null)));
+  const q = norm($('l-q').value);
+  const obs = (S.liste.obs || []).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
+  if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation sur cette période.')); return; }
+  obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
+    o.miniIds && o.miniIds[0] ? el('img', { class: 'vign', src: vignette(o.miniIds[0]), alt: '', loading: 'lazy' }) : null,
+    el('div', { class: 'corps' },
+      el('div', { class: 'h' }, el('span', {}, o.date + ' ' + o.heure + ' · ' + (o.inspecteur || '')),
+        el('span', { class: 'st ' + String(o.statut || 'Ouvert').split(' ')[0] }, o.statut || 'Ouvert')),
+      el('div', { class: 'z' }, o.ouvrage + (o.niveau ? ' · ' + o.niveau : '') + ' — ' + (o.noms || []).join(', ')),
+      o.priorite === 'Urgente' ? el('div', { class: 'u' }, 'URGENT') : null,
+      el('div', { class: 'txt' }, o.observation || '(voir enregistrement vocal)'),
+      o.action ? el('div', { class: 'muted small' }, '→ ' + o.action) : null))));
+}
+
+// Fiche d'une observation : modification (auteur ou administrateur) ou changement de statut (tous)
+function formObservation(o) {
+  const droits = !!o.droits;
+  const m = {};
+  const ouv = ouvrage(o.codeOuvrage);
+  const segm = (valeurs, actuelle, onChange) => {
+    const box = el('div', { class: 'seg' });
+    valeurs.forEach(v => { const b = el('button', { type: 'button', class: v === actuelle ? 'on' : '', onclick: () => {
+      box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); onChange(v); } }, v); box.append(b); });
+    return box;
+  };
+  const statut = segm(['Ouvert', 'En cours', 'Levé'], o.statut || 'Ouvert', v => { m.statut = v; });
+  const contenu = [];
+  if (droits) {
+    // Niveau
+    if (ouv.niveaux) {
+      let niv = o.niveau || '';
+      const chips = el('div', { class: 'chips' });
+      const rendreNiv = () => { chips.innerHTML = ''; CFG.NIVEAUX.forEach(n => chips.append(el('button', { type: 'button', class: 'chip' + (niv === n ? ' on' : ''),
+        onclick: () => { niv = niv === n ? '' : n; m.niveau = niv; rendreNiv(); } }, n))); };
+      rendreNiv(); contenu.push(el('div', { class: 'grp' }, 'Niveau'), chips);
+    }
+    // Intervenants
+    const actuels = (o.intervenants || []).map(parseInterv);
+    const sel = new Set(actuels.map(cleInt));
+    const dispo = intervenantsDe(o.codeOuvrage).slice();
+    actuels.forEach(a => { if (!dispo.some(d => cleInt(d) === cleInt(a))) dispo.push(a); });
+    const ib = el('div', { class: 'ilist' });
+    const rendreInt = () => { ib.innerHTML = ''; dispo.forEach(i => { const k = cleInt(i); ib.append(el('button', { type: 'button', class: 'ichip' + (sel.has(k) ? ' on' : ''),
+      onclick: () => { sel.has(k) ? sel.delete(k) : sel.add(k); m.intervenants = dispo.filter(d => sel.has(cleInt(d))).map(d => ({ nom: d.nom, type: d.type })); rendreInt(); } },
+      el('b', {}, i.nom), el('span', {}, i.type))); }); };
+    rendreInt(); contenu.push(el('div', { class: 'grp' }, 'Intervenant(s)'), ib);
+    // Textes
+    const tObs = el('textarea', { rows: 4 }); tObs.value = o.observation || ''; tObs.addEventListener('input', () => { m.observation = tObs.value.trim(); });
+    const tAct = el('textarea', { rows: 3 }); tAct.value = o.action || ''; tAct.addEventListener('input', () => { m.action = tAct.value.trim(); });
+    const tLoc = el('input', { type: 'text' }); tLoc.value = o.localisation || ''; tLoc.addEventListener('input', () => { m.localisation = tLoc.value.trim(); });
+    contenu.push(el('label', {}, 'Observation', tObs), el('label', {}, 'Action à faire', tAct), el('label', {}, 'Localisation', tLoc));
+    contenu.push(el('div', { class: 'grp' }, 'Priorité'), segm(['Normale', 'Urgente'], o.priorite || 'Normale', v => { m.priorite = v; }));
+    // Photos
+    const suppr = new Set(), ajout = [];
+    const tb = el('div', { class: 'thumbs' });
+    const fin = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    fin.addEventListener('change', async e => {
+      for (const f of Array.from(e.target.files || [])) {
+        try { const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6); ajout.push({ full, mini, url: URL.createObjectURL(mini) }); } catch (err) { }
+      }
+      fin.value = ''; rendrePh();
+    });
+    const rendrePh = () => {
+      tb.innerHTML = '';
+      (o.miniIds || []).forEach((id, i) => tb.append(el('div', { class: 'thumb' + (suppr.has(i) ? ' suppr' : '') },
+        el('img', { src: vignette(id), alt: '' }),
+        el('button', { type: 'button', onclick: () => { suppr.has(i) ? suppr.delete(i) : suppr.add(i); rendrePh(); } }, suppr.has(i) ? '↺' : '×'))));
+      ajout.forEach((p, i) => tb.append(el('div', { class: 'thumb' }, el('img', { src: p.url, alt: '' }),
+        el('button', { type: 'button', onclick: () => { ajout.splice(i, 1); rendrePh(); } }, '×'))));
+    };
+    rendrePh();
+    m._photos = () => ({ suppr: [...suppr], ajout });
+    contenu.push(el('div', { class: 'grp' }, 'Photos'), tb, fin, el('button', { type: 'button', class: 'btn small', onclick: () => fin.click() }, '+ Ajouter une photo'));
+  } else {
+    contenu.push(
+      el('div', { class: 'grp' }, 'Intervenant(s)'), el('div', { class: 'ro' }, (o.intervenants || []).join('\n')),
+      el('div', { class: 'grp' }, 'Observation'), el('div', { class: 'ro' }, o.observation || '—'),
+      o.action ? el('div', { class: 'grp' }, 'Action à faire') : null, o.action ? el('div', { class: 'ro' }, o.action) : null,
+      el('p', { class: 'muted small' }, "Seul l'auteur (" + (o.email || '?') + ") ou un administrateur peut modifier le contenu. Vous pouvez changer le statut."));
+  }
+
+  const ok = el('button', { class: 'btn primary', onclick: async () => {
+    if (!navigator.onLine) return toast('Modification impossible hors ligne');
+    const modif = Object.assign({}, m); delete modif._photos;
+    if (droits && m.intervenants && !m.intervenants.length) return toast('Gardez au moins un intervenant');
+    ok.disabled = true;
+    try {
+      if (droits) {
+        const ph = m._photos();
+        if (ph.suppr.length) modif.photosSuppr = ph.suppr;
+        if (ph.ajout.length) {
+          toast('Envoi des photos…');
+          modif.photosAjout = [];
+          for (const p of ph.ajout) modif.photosAjout.push({ full: await blobVersB64(p.full), mini: await blobVersB64(p.mini) });
+        }
+      }
+      if (!Object.keys(modif).length) { fermerModal(); return; }
+      await api('update', { id: o.id, modif });
+      fermerModal(); toast('Observation modifiée'); rendreListe();
+    } catch (e) { toast(e.message, 4500); ok.disabled = false; }
+  } }, 'Enregistrer');
+  const sup = droits ? el('button', { class: 'btn danger', onclick: async () => {
+    if (!confirm("Supprimer définitivement cette observation ? Ses photos et enregistrements iront dans la corbeille Google Drive (récupérables 30 jours).")) return;
+    try { await api('delete', { id: o.id }); fermerModal(); toast('Observation supprimée'); rendreListe(); }
+    catch (e) { toast(e.message, 4500); }
+  } }, 'Supprimer') : null;
+  const audios = (o.audioObs || []).concat(o.audioAct || []);
+  ouvrirModal(
+    el('h3', {}, o.ouvrage + (o.niveau ? ' · ' + o.niveau : '')),
+    el('div', { class: 'muted small' }, o.date + ' à ' + o.heure + ' — ' + (o.inspecteur || '') + (o.modifie ? ' — modifiée le ' + o.modifie : '')),
+    el('div', { class: 'grp' }, 'Statut'), statut,
+    ...contenu,
+    audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
+    ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Fermer'), sup, ok));
 }
 
 /* ------------------------------------------------------------------ */

@@ -142,3 +142,10 @@ label.check input{width:22px;height:22px}
 #visionneuse .vis-nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:64px;border:0;border-radius:10px;background:rgba(255,255,255,.16);color:#fff;font-size:34px}
 #visionneuse .vis-nav.g{left:8px}#visionneuse .vis-nav.d{right:8px}
 #visionneuse .vis-cpt{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:#fff;font-size:14px}
+
+.lecteur{flex:1;display:flex;align-items:center;gap:10px;min-width:0}
+.lect-btn{flex:0 0 40px;width:40px;height:40px;border-radius:20px;border:0;background:var(--navy);color:#fff;font-size:17px;line-height:40px;padding:0}
+.lect-barre{flex:1;height:8px;border-radius:4px;background:#d9dce3;overflow:hidden;cursor:pointer}
+.lect-barre i{display:block;height:100%;width:0;background:var(--accent)}
+.lect-temps{flex:0 0 auto;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.aud{padding:6px 40px 6px 8px}

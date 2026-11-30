@@ -511,11 +511,12 @@ async function demarrerEnregistrement(champ, opts) {
       an.getFloatTimeDomainData(buf);
       let m = 0; for (let i = 0; i < buf.length; i++) m = Math.max(m, Math.abs(buf[i]));
       r.niveauMax = Math.max(r.niveauMax, m);
+      r.trames = (r.trames || 0) + 1; if (m > 0.04) r.tramesVoix = (r.tramesVoix || 0) + 1;   // détection de parole
       vu.firstChild.style.width = Math.min(100, Math.round(m * 140)) + '%';
       requestAnimationFrame(boucle);
     };
     boucle();
-  } catch (e) { r.niveauMax = 1; }
+  } catch (e) { r.niveauMax = 1; r.sansMesure = true; }
   mr.ondataavailable = e => { if (e.data && e.data.size) r.morceaux.push(e.data); };
   mr.start(1000);
 
@@ -619,14 +620,18 @@ async function arreterEnregistrement() {
   const blob = new Blob(r.morceaux, { type: (r.mr.mimeType || 'audio/webm') });
   const duree = Math.round((Date.now() - r.t0) / 1000);
   placerTexte(r.ta, inserer(r.avant, r.finals, r.apres));
-  if (blob.size > 0 && duree >= 1) {
+  const parole = r.sansMesure || (r.tramesVoix || 0) >= 15 || !!r.finals;
+  if (blob.size > 0 && duree >= 1 && parole) {
     const clip = { blob, duree, mime: blob.type, url: URL.createObjectURL(blob) };
     if (r.surAudio) r.surAudio(clip);
     else { S.draft[r.champ + 'Audio'].push(clip); rendreAudios(r.champ); }
   }
   r.ta.dispatchEvent(new Event('input'));
   // Aucun texte reconnu sur le téléphone : transcription par le serveur si disponible
-  if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur) {
+  // Parole détectée ? (au moins ~0,25 s de son au-dessus du bruit de fond) — sinon on n'envoie rien à transcrire
+  if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur && !parole) {
+    toast('Aucune parole détectée : rien n\'a été ajouté au texte.', 3500);
+  } else if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur) {
     if (!navigator.onLine) {
       toast('Voix enregistrée. Hors ligne : le texte sera transcrit automatiquement à l\'envoi.', 4000);
     } else {
@@ -649,8 +654,52 @@ async function arreterEnregistrement() {
 function rendreAudios(champ) {
   const box = $(champ + '-audios'); box.innerHTML = '';
   S.draft[champ + 'Audio'].forEach((a, i) => box.append(el('div', { class: 'aud' },
-    el('audio', { controls: true, src: a.url, preload: 'metadata' }),
+    lecteurAudio(a),
     el('button', { class: 'x', onclick: () => { URL.revokeObjectURL(a.url); S.draft[champ + 'Audio'].splice(i, 1); rendreAudios(champ); } }, '×'))));
+}
+
+// Lecteur audio de l'application (le lecteur du navigateur affiche 0:00 et se fige avec ces enregistrements)
+let lecteurEnCours = null;
+function lecteurAudio(clip) {
+  const fmt = t => (!isFinite(t) || t < 0) ? '0:00' : Math.floor(t / 60) + ':' + pad(Math.floor(t % 60));
+  let audio = null;
+  const btn = el('button', { type: 'button', class: 'lect-btn' }, '▶');
+  const barre = el('div', { class: 'lect-barre' }, el('i'));
+  const temps = el('span', { class: 'lect-temps' }, '0:00 / ' + fmt(clip.duree || 0));
+  const duree = () => (audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (clip.duree || 0);
+  const maj = () => {
+    const d = duree(), t = audio ? audio.currentTime : 0;
+    temps.textContent = fmt(t) + ' / ' + fmt(d);
+    barre.firstChild.style.width = d ? Math.min(100, t / d * 100) + '%' : '0%';
+  };
+  const arreter = () => { if (audio) { audio.pause(); } btn.textContent = '▶'; };
+  const creer = () => {
+    audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = clip.url;
+    audio.addEventListener('timeupdate', maj);
+    audio.addEventListener('ended', () => { btn.textContent = '▶'; audio.currentTime = 0; maj(); });
+    audio.addEventListener('error', () => {
+      btn.textContent = '▶';
+      const code = audio.error ? audio.error.code : '?';
+      toast('Lecture impossible sur cet appareil (format ' + String(clip.mime || '?').split(';')[0] + ', erreur ' + code + ').', 6000);
+    });
+  };
+  btn.addEventListener('click', async () => {
+    if (!audio) creer();
+    if (!audio.paused) return arreter();
+    if (lecteurEnCours && lecteurEnCours !== arreter) lecteurEnCours();   // un seul son à la fois
+    lecteurEnCours = arreter;
+    try { await audio.play(); btn.textContent = '⏸'; }
+    catch (e) { btn.textContent = '▶'; if (e.name !== 'AbortError') toast('Lecture impossible : ' + e.message, 5000); }
+  });
+  // toucher la barre pour se déplacer dans l'enregistrement
+  barre.addEventListener('click', e => {
+    if (!audio) creer();
+    const r = barre.getBoundingClientRect(), d = duree();
+    if (d) { try { audio.currentTime = Math.max(0, Math.min(d, (e.clientX - r.left) / r.width * d)); maj(); } catch (x) { } }
+  });
+  return el('div', { class: 'lecteur' }, btn, barre, temps);
 }
 
 /* ------------------------------------------------------------------ */
@@ -882,7 +931,7 @@ function formObservation(o) {
       const boite = el('div', { class: 'audios' });
       const rendreClips = () => {
         boite.querySelectorAll('.aud').forEach(x => x.remove());
-        clips[cle].forEach((c, k) => boite.append(el('div', { class: 'aud' }, el('audio', { controls: true, src: c.url, preload: 'metadata' }),
+        clips[cle].forEach((c, k) => boite.append(el('div', { class: 'aud' }, lecteurAudio(c),
           el('button', { class: 'x', type: 'button', onclick: () => { URL.revokeObjectURL(c.url); clips[cle].splice(k, 1); rendreClips(); } }, '×'))));
       };
       const btn = el('button', { type: 'button', class: 'btn mic small', onclick: async () => {

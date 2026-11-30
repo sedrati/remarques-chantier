@@ -1063,6 +1063,9 @@ $('btn-actualiser').addEventListener('click', async () => {
   try { await synchroniser(); } catch (e) { }
   try {
     if ('caches' in window) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+    // Recharge chaque fichier depuis le serveur en ignorant le cache du navigateur
+    const fichiers = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'report.js', 'version.js'];
+    await Promise.all(fichiers.map(f => fetch(f, { cache: 'reload' }).catch(() => { })));
     if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.update().catch(() => { }))); }
   } catch (e) { }
   location.reload();
@@ -1072,6 +1075,7 @@ $('btn-actualiser').addEventListener('click', async () => {
 /* Démarrage                                                           */
 /* ------------------------------------------------------------------ */
 (function demarrer() {
+  $('s-version').textContent = window.APP_VERSION || '?';
   if (S.user && !S.user.email) { S.user = null; ecrire('rc_user', null); }   // ancienne version sans email
   if (S.session && !S.session.ouvrage) { S.session = null; ecrire('rc_session', null); }   // ancienne version
   if (!S.ref.ouvrages) S.ref = { ouvrages: [], intervenants: [], utilisateurs: [] };

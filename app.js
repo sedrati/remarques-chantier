@@ -709,45 +709,92 @@ function lecteurAudio(clip) {
 /* ------------------------------------------------------------------ */
 /* Enregistrement d'une observation                                    */
 /* ------------------------------------------------------------------ */
+// Enregistrement : photos et sons sont convertis en texte (base64) avant d'être stockés sur l'appareil.
+// Safari sur iPhone refuse parfois de stocker des fichiers bruts (Blob) dans la base locale.
 $('btn-save').addEventListener('click', async () => {
-  if (Rec.actif) await arreterEnregistrement();
-  const s = S.session, d = S.draft, o = ouvrage(s.ouvrage);
-  const obs = $('obs').value.trim(), act = $('act').value.trim();
-  if (!obs && !d.photos.length && !d.obsAudio.length) return toast('Ajoutez au moins une photo, un texte ou un enregistrement vocal');
-  const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type }));
-  if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
-  const maintenant = new Date();
-  const rec = {
-    id: uid(), horodatage: maintenant.toISOString(), session: s.id,
-    inspecteur: S.user.nom, email: S.user.email,
-    ouvrage: o.code, ouvrageLib: o.libelle, groupe: o.groupe, niveau: s.niveau || '',
-    intervenants, localisation: $('loc').value.trim(),
-    observation: obs, action: act, priorite: d.priorite,
-    photos: d.photos.map(p => ({ full: p.full, mini: p.mini })),
-    obsAudio: d.obsAudio.map(a => ({ blob: a.blob, mime: a.mime, duree: a.duree })),
-    actAudio: d.actAudio.map(a => ({ blob: a.blob, mime: a.mime, duree: a.duree }))
-  };
-  try { await Q.put(rec); }
-  catch (e) { return toast("Échec de l'enregistrement local : " + e.message, 4000); }
+  const btn = $('btn-save');
+  if (btn.disabled) return;
+  try {
+    if (Rec.actif) await arreterEnregistrement();
+    const s = S.session, d = S.draft;
+    if (!s) { toast("Choisissez d'abord un ouvrage"); return afficher('v-zone'); }
+    const o = ouvrage(s.ouvrage);
+    const obs = $('obs').value.trim(), act = $('act').value.trim();
+    if (!obs && !d.photos.length && !d.obsAudio.length) return toast('Ajoutez au moins une photo, un texte ou un enregistrement vocal');
+    const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type }));
+    if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
+    btn.disabled = true; btn.textContent = 'Enregistrement…';
+    const maintenant = new Date();
+    const enTexte = async arr => Promise.all(arr.map(async a => ({ data: await blobVersB64(a.blob), mime: a.mime, duree: a.duree })));
+    const rec = {
+      id: uid(), horodatage: maintenant.toISOString(), session: s.id,
+      inspecteur: S.user.nom, email: S.user.email,
+      ouvrage: o.code, ouvrageLib: o.libelle, groupe: o.groupe, niveau: s.niveau || '',
+      intervenants, localisation: $('loc').value.trim(),
+      observation: obs, action: act, priorite: d.priorite,
+      photos: await Promise.all(d.photos.map(async p => ({ full: await blobVersB64(p.full), mini: await blobVersB64(p.mini) }))),
+      obsAudio: await enTexte(d.obsAudio),
+      actAudio: await enTexte(d.actAudio)
+    };
+    let local = true;
+    try { await Q.put(rec); }
+    catch (e) {
+      // base locale refusée : envoi direct au serveur si le réseau est là
+      local = false;
+      if (!navigator.onLine) throw new Error("stockage sur l'appareil refusé (" + e.message + ") et pas de réseau");
+      const r = await api('save', { obs: versEnvoi(rec) });
+      mettreEnCachePhotos(r, rec);
+    }
 
-  const hist = lire('rc_hist', []);
-  hist.push({
-    id: rec.id, t: rec.horodatage, session: s.id, zone: o.libelle + (s.niveau ? ' · ' + s.niveau : ''),
-    interv: intervenants.map(i => i.nom).join(', '),
-    obs: obs || (d.obsAudio.length ? '(message vocal)' : '(photo)'), act, prio: d.priorite,
-    nPhotos: d.photos.length, statut: 'attente'
-  });
-  ecrire('rc_hist', hist.slice(-300));
+    const hist = lire('rc_hist', []);
+    hist.push({
+      id: rec.id, t: rec.horodatage, session: s.id, zone: o.libelle + (s.niveau ? ' · ' + s.niveau : ''),
+      interv: intervenants.map(i => i.nom).join(', '),
+      obs: obs || (d.obsAudio.length ? '(message vocal)' : '(photo)'), act, prio: d.priorite,
+      nPhotos: d.photos.length, statut: local ? 'attente' : 'ok'
+    });
+    ecrire('rc_hist', hist.slice(-300));
 
-  d.photos.forEach(p => URL.revokeObjectURL(p.url));
-  d.obsAudio.concat(d.actAudio).forEach(a => URL.revokeObjectURL(a.url));
-  S.draft = nouveauBrouillon();
-  $('obs').value = ''; $('act').value = ''; $('loc').value = '';
-  rendreSaisie();
-  window.scrollTo(0, 0);
-  toast('Observation enregistrée — ' + frDateHeure(maintenant));
-  synchroniser();
+    d.photos.forEach(p => URL.revokeObjectURL(p.url));
+    d.obsAudio.concat(d.actAudio).forEach(a => URL.revokeObjectURL(a.url));
+    S.draft = nouveauBrouillon();
+    $('obs').value = ''; $('act').value = ''; $('loc').value = '';
+    rendreSaisie();
+    window.scrollTo(0, 0);
+    toast('Observation enregistrée — ' + frDateHeure(maintenant));
+    if (local) synchroniser(); else majReseau();
+  } catch (e) {
+    toast("L'observation n'a pas pu être enregistrée : " + (e && e.message ? e.message : e) + '. Votre saisie est conservée, réessayez.', 7000);
+  } finally {
+    btn.disabled = false; btn.textContent = "Enregistrer l'observation";
+  }
 });
+
+// Prépare une observation de la file d'attente pour l'envoi (accepte l'ancien format Blob et le nouveau format texte)
+const enB64 = async x => (typeof x === 'string' ? x : await blobVersB64(x));
+async function versEnvoiAsync(it) {
+  const audio = async arr => Promise.all((arr || []).map(async a => ({ data: a.data || await blobVersB64(a.blob), mime: a.mime, duree: a.duree })));
+  const photos = [];
+  for (const p of it.photos || []) photos.push({ full: await enB64(p.full), mini: await enB64(p.mini) });
+  const obs = Object.assign({}, it, { photos, audioObs: await audio(it.obsAudio), audioAct: await audio(it.actAudio) });
+  delete obs.obsAudio; delete obs.actAudio;
+  return obs;
+}
+function versEnvoi(rec) {             // format texte déjà prêt (enregistrement direct)
+  const obs = Object.assign({}, rec, { audioObs: rec.obsAudio, audioAct: rec.actAudio });
+  delete obs.obsAudio; delete obs.actAudio;
+  return obs;
+}
+// Miniatures de ses propres photos mises en cache dès l'envoi
+async function mettreEnCachePhotos(r, it) {
+  if (!r || !r.miniIds || !r.miniIds.length) return;
+  const im = {};
+  for (let k = 0; k < r.miniIds.length && k < (it.photos || []).length; k++) {
+    const m = it.photos[k].mini;
+    try { im[r.miniIds[k]] = typeof m === 'string' ? 'data:image/jpeg;base64,' + m : await blobVersDataURL(m); } catch (e) { }
+  }
+  CachePhotos.ecrire(im);
+}
 
 /* ------------------------------------------------------------------ */
 /* Synchronisation                                                     */
@@ -761,20 +808,8 @@ async function synchroniser(bavard) {
   try {
     const items = (await Q.all()).sort((a, b) => a.horodatage.localeCompare(b.horodatage));
     for (const it of items) {
-      const b64liste = async arr => Promise.all((arr || []).map(async a => ({ data: await blobVersB64(a.blob), mime: a.mime, duree: a.duree })));
-      const photos = [];
-      for (const p of it.photos || []) photos.push({ full: await blobVersB64(p.full), mini: await blobVersB64(p.mini) });
-      const obs = Object.assign({}, it, { photos, audioObs: await b64liste(it.obsAudio), audioAct: await b64liste(it.actAudio) });
-      delete obs.obsAudio; delete obs.actAudio;
-      const r = await api('save', { obs });
-      // les miniatures de ses propres photos vont directement dans le cache : pas de téléchargement au rapport
-      if (r.miniIds && r.miniIds.length) {
-        const im = {};
-        for (let k = 0; k < r.miniIds.length && k < (it.photos || []).length; k++) {
-          try { im[r.miniIds[k]] = await blobVersDataURL(it.photos[k].mini); } catch (e) { }
-        }
-        CachePhotos.ecrire(im);
-      }
+      const r = await api('save', { obs: await versEnvoiAsync(it) });
+      mettreEnCachePhotos(r, it);         // les miniatures de ses propres photos vont directement dans le cache
       await Q.del(it.id);
       const hist = lire('rc_hist', []);
       const h = hist.find(x => x.id === it.id);

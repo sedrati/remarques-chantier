@@ -506,16 +506,17 @@ async function demarrerEnregistrement(champ, opts) {
     const vu = el('div', { class: 'vu' }, el('i'), el('span', {}, r.micro ? 'Micro : ' + r.micro : ''));
     (opts.boite || $(champ + '-audios')).prepend(vu);
     r.vu = vu;
-    const boucle = () => {
-      if (r.arret) return;
+    // mesure toutes les 60 ms (indépendante de l'affichage, fiable aussi dans la fenêtre de la fiche)
+    r.mesure = setInterval(() => {
+      if (r.arret) return clearInterval(r.mesure);
       an.getFloatTimeDomainData(buf);
       let m = 0; for (let i = 0; i < buf.length; i++) m = Math.max(m, Math.abs(buf[i]));
       r.niveauMax = Math.max(r.niveauMax, m);
-      r.trames = (r.trames || 0) + 1; if (m > 0.04) r.tramesVoix = (r.tramesVoix || 0) + 1;   // détection de parole
+      r.trames = (r.trames || 0) + 1; if (m > 0.02) r.tramesVoix = (r.tramesVoix || 0) + 1;   // détection de parole
       vu.firstChild.style.width = Math.min(100, Math.round(m * 140)) + '%';
-      requestAnimationFrame(boucle);
-    };
-    boucle();
+    }, 60);
+    // si le téléphone n'active pas la mesure du son, on ne s'en sert pas pour filtrer
+    setTimeout(() => { if (!r.ac || r.ac.state !== 'running') r.sansMesure = true; }, 600);
   } catch (e) { r.niveauMax = 1; r.sansMesure = true; }
   mr.ondataavailable = e => { if (e.data && e.data.size) r.morceaux.push(e.data); };
   mr.start(1000);
@@ -612,7 +613,7 @@ async function arreterEnregistrement() {
   r.flux.getTracks().forEach(t => t.stop());
   if (r.vu) r.vu.remove();
   if (r.ac) { try { r.ac.close(); } catch (e) { } }
-  if (r.niveauMax < 0.01 && (Date.now() - r.t0) > 1500) {
+  if (!r.sansMesure && r.niveauMax > 0 && r.niveauMax < 0.01 && (Date.now() - r.t0) > 1500) {
     toast('Aucun son capté par le micro' + (r.micro ? ' « ' + r.micro + ' »' : '') +
       '. Vérifiez le micro choisi (icône 🎤 de la barre d\'adresse) et le son de l\'ordinateur.', 7000);
   }
@@ -620,7 +621,10 @@ async function arreterEnregistrement() {
   const blob = new Blob(r.morceaux, { type: (r.mr.mimeType || 'audio/webm') });
   const duree = Math.round((Date.now() - r.t0) / 1000);
   placerTexte(r.ta, inserer(r.avant, r.finals, r.apres));
-  const parole = r.sansMesure || (r.tramesVoix || 0) >= 15 || !!r.finals;
+  // Parole : au moins ~0,3 s au-dessus du bruit de fond. Mesure indisponible ou bloquée à zéro : on ne filtre pas
+  // (le serveur ignore lui-même un enregistrement sans parole).
+  clearInterval(r.mesure);
+  const parole = r.sansMesure || r.niveauMax === 0 || (r.tramesVoix || 0) >= 5 || !!r.finals;
   if (blob.size > 0 && duree >= 1 && parole) {
     const clip = { blob, duree, mime: blob.type, url: URL.createObjectURL(blob) };
     if (r.surAudio) r.surAudio(clip);

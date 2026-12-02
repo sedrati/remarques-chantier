@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v48';
+const VERSION_CODE = 'v50';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -235,6 +235,7 @@ async function api(action, data) {
   });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Erreur serveur');
+  if (typeof j.nbObs === 'number') { S.nbObs = j.nbObs; ecrire('rc_nbobs', j.nbObs); if (action !== 'save') majReseau(); }
   return j;
 }
 
@@ -846,6 +847,7 @@ async function synchroniser(bavard) {
       const h = hist.find(x => x.id === it.id);
       if (h) { h.statut = 'ok'; if (r.observation && h.obs === '(message vocal)') h.obs = r.observation; ecrire('rc_hist', hist); }
       envoyes++;
+      if (typeof r.nbObs !== 'number' && typeof S.nbObs === 'number') { S.nbObs++; ecrire('rc_nbobs', S.nbObs); }
     }
   } catch (e) { erreur = e; }
   syncEnCours = false;
@@ -856,6 +858,9 @@ async function synchroniser(bavard) {
 }
 async function majReseau() {
   let n = 0; try { n = await Q.count(); } catch (e) { }
+  // Compteur « 152 obs » à côté du numéro de version : registre + observations encore sur l'appareil
+  const c = $('compteur');
+  if (c) c.textContent = typeof S.nbObs === 'number' ? ' · ' + (S.nbObs + n) + ' obs' : (n ? ' · ' + n + ' obs' : '');
   const net = $('net');
   net.classList.toggle('off', !navigator.onLine);
   net.textContent = !navigator.onLine ? 'Hors ligne' + (n ? ' · ' + n + ' en attente' : '')
@@ -1714,9 +1719,13 @@ $('btn-vider-cache').addEventListener('click', async () => {
 });
 (function demarrer() {
   $('s-version').textContent = window.APP_VERSION || '?';
-  // Numéro de version (sans la date) à la suite du titre : « Remarques de coordination v17 »
+  // Numéro de version (sans la date) à la suite du titre : « Suivi chantier v17 »
   const nv = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
-  if (nv) document.querySelector('#topbar .title').textContent = 'Remarques de coordination ' + nv;
+  if (nv) document.querySelector('#topbar .title').replaceChildren('Suivi chantier ' + nv, el('span', { id: 'compteur' }));
+  S.nbObs = lire('rc_nbobs', null);          // dernier nombre connu : affiché tout de suite, même hors ligne
+  majReseau();
+  // Le nombre est rafraîchi toutes les 2 minutes (observations des autres utilisateurs)
+  setInterval(() => { if (S.user && navigator.onLine && !document.hidden) ping(false); }, 120000);
   if (S.user && !S.user.email) { S.user = null; ecrire('rc_user', null); }   // ancienne version sans email
   if (S.session && !S.session.ouvrage) { S.session = null; ecrire('rc_session', null); }   // ancienne version
   if (!S.ref.ouvrages) S.ref = { ouvrages: [], intervenants: [], utilisateurs: [] };

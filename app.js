@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v42';
+const VERSION_CODE = 'v44';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -455,7 +455,7 @@ $('btn-autres').addEventListener('click', () => {
   };
   rech.addEventListener('input', rendre); rendre();
   ouvrirModal(el('h3', {}, 'Autres intervenants'), rech, zone,
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Fermer')));
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour')));
 });
 // Nouvel intervenant ajouté depuis le chantier
 $('btn-new-int').addEventListener('click', () => formIntervenant(null, true));
@@ -956,7 +956,35 @@ function afficherListe() {
       el('div', { class: 'z' }, o.ouvrage + (o.niveau ? ' · ' + o.niveau : '') + ' — ' + (o.noms || []).join(', ')),
       o.priorite === 'Urgente' ? el('div', { class: 'u' }, 'URGENT') : null,
       el('div', { class: 'txt' }, o.observation || '(voir enregistrement vocal)'),
-      o.action ? el('div', { class: 'muted small' }, '→ ' + o.action) : null))));
+      o.action ? el('div', { class: 'muted small' }, '→ ' + o.action) : null,
+      actionsRapides(o)))));
+}
+
+// Boutons rapides sur chaque ligne de la liste (sans ouvrir la fiche)
+function actionsRapides(o) {
+  const leve = o.statut === 'Levé';
+  const stop = fn => ev => { ev.stopPropagation(); fn(ev.currentTarget); };
+  const bLeve = el('button', { type: 'button', class: 'btn small ' + (leve ? '' : 'ok'), onclick: stop(async b => {
+    if (!navigator.onLine) return toast('Pas de réseau : modification impossible pour le moment');
+    const nouveau = leve ? 'Ouvert' : 'Levé';
+    b.disabled = true;
+    try {
+      await api('update', { id: o.id, modif: { statut: nouveau } });
+      o.statut = nouveau; ecrire('rc_liste', S.liste); afficherListe();
+      toast(nouveau === 'Levé' ? 'Observation levée' : 'Observation rouverte');
+    } catch (e) { b.disabled = false; toast(e.message, 4500); }
+  }) }, leve ? '↺ Rouvrir' : '✓ Levé');
+  const bSup = o.droits ? el('button', { type: 'button', class: 'btn small danger', onclick: stop(async b => {
+    if (!navigator.onLine) return toast('Pas de réseau : suppression impossible pour le moment');
+    if (!confirm('Supprimer définitivement cette observation ?\n« ' + String(o.observation || '').slice(0, 80) + ' »\nSes photos et enregistrements iront dans la corbeille Google Drive (30 jours).')) return;
+    b.disabled = true;
+    try {
+      await api('delete', { id: o.id });
+      S.liste.obs = (S.liste.obs || []).filter(x => x.id !== o.id); ecrire('rc_liste', S.liste); afficherListe();
+      toast('Observation supprimée');
+    } catch (e) { b.disabled = false; toast(e.message, 4500); }
+  }) }, 'Supprimer') : null;
+  return el('div', { class: 'row rapide' }, bLeve, bSup);
 }
 
 // Fiche d'une observation : modification (auteur ou administrateur) ou changement de statut (tous)
@@ -1089,7 +1117,7 @@ function formObservation(o) {
     ...contenu,
     audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
     ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Fermer'), sup, ok));
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), sup, ok));
 }
 
 /* ------------------------------------------------------------------ */

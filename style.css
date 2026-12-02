@@ -149,3 +149,7 @@ label.check input{width:22px;height:22px}
 .lect-barre i{display:block;height:100%;width:0;background:var(--accent)}
 .lect-temps{flex:0 0 auto;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .aud{padding:6px 40px 6px 8px}
+
+.rapide{margin-top:8px;gap:8px}
+.rapide .btn{padding:6px 12px}
+.btn.ok{color:var(--ok);border-color:var(--ok)}

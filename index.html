@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=44">
+<link rel="stylesheet" href="style.css?v=46">
 </head>
 <body>
 
@@ -142,26 +142,56 @@
 
   <!-- ============ LISTE ============ -->
   <section id="v-liste" class="view">
-    <div class="row between">
-      <h2>Observations</h2>
-      <button id="btn-sync" class="btn small">Synchroniser</button>
+    <!-- Étape 1 : filtres -->
+    <div id="l-filtres">
+      <h2>Liste&amp;Edit — filtres</h2>
+      <div class="card">
+        <div class="row">
+          <label class="f1">Du<input id="l-du" type="date"></label>
+          <label class="f1">Au <span class="muted">(facultatif)</span><input id="l-au" type="date"></label>
+        </div>
+        <div class="row wrap">
+          <button class="btn small" data-lraccourci="jour">Aujourd'hui</button>
+          <button class="btn small" data-lraccourci="hier">Hier</button>
+          <button class="btn small" data-lraccourci="semaine">7 derniers jours</button>
+          <button class="btn small" data-lraccourci="mois">Ce mois</button>
+          <button class="btn small" data-lraccourci="tout">Tout</button>
+        </div>
+        <div id="l-periode" class="periode"></div>
+      </div>
+      <div class="card">
+        <div class="lbl">Ouvrages</div><div id="l-ouvs" class="multi"></div>
+        <div class="lbl">Types d'activité</div><div id="l-types" class="multi"></div>
+        <div class="lbl">Intervenants</div><div id="l-ints" class="multi"></div>
+        <label>Observations<select id="l-statut">
+          <option value="">Toutes</option>
+          <option value="nonleve">Non levées seulement</option>
+        </select></label>
+        <label class="check"><input id="l-miennes" type="checkbox"> Mes observations seulement</label>
+      </div>
+      <div class="row">
+        <button id="btn-lraz" class="btn">Effacer les filtres</button>
+        <button id="btn-lafficher" class="btn primary f1">Afficher la liste</button>
+      </div>
     </div>
-    <div class="seg full" id="l-periode">
-      <button data-v="1">Aujourd'hui</button>
-      <button data-v="7" class="on">7 jours</button>
-      <button data-v="30">30 jours</button>
-      <button data-v="0">Tout</button>
+    <!-- Étape 2 : liste filtrée -->
+    <div id="l-resultats" hidden>
+      <div class="row between">
+        <h2>Observations</h2>
+        <button id="btn-sync" class="btn small">Synchroniser</button>
+      </div>
+      <div class="card resume-filtres">
+        <div id="l-resume" class="f1 small"></div>
+        <button id="btn-lfiltres" class="btn small">✎ Filtres</button>
+      </div>
+      <div class="row">
+        <input id="l-q" type="text" class="f1" placeholder="Rechercher dans la liste (texte, intervenant…)">
+      </div>
+      <div id="liste-attente"></div>
+      <p id="l-info" class="muted small center"></p>
+      <p id="l-nb" class="muted small"></p>
+      <div id="liste"></div>
     </div>
-    <div class="row wrap" style="margin-bottom:6px">
-      <select id="l-ouv" class="f1"></select>
-    </div>
-    <div class="row">
-      <input id="l-q" type="text" class="f1" placeholder="Rechercher (texte, intervenant, ouvrage…)">
-    </div>
-    <label class="check"><input id="l-miennes" type="checkbox"> Mes observations seulement</label>
-    <div id="liste-attente"></div>
-    <p id="l-info" class="muted small center"></p>
-    <div id="liste"></div>
   </section>
 
   <!-- ============ RAPPORT ============ -->
@@ -223,10 +253,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=44"></script>
-<script src="config.js?v=44"></script>
-<script src="lib/jspdf.umd.min.js?v=44"></script>
-<script src="report.js?v=44"></script>
-<script src="app.js?v=44"></script>
+<script src="version.js?v=46"></script>
+<script src="config.js?v=46"></script>
+<script src="lib/jspdf.umd.min.js?v=46"></script>
+<script src="report.js?v=46"></script>
+<script src="app.js?v=46"></script>
 </body>
 </html>

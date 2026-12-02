@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v44';
+const VERSION_CODE = 'v46';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -245,7 +245,7 @@ function afficher(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on',
     b.dataset.v === v || (v === 'v-zone' && b.id === 'btn-home')));
-  if (v === 'v-liste') rendreListe();
+  if (v === 'v-liste') etapeFiltres();
   if (v === 'v-rapport') initRapportListes();
   if (v === 'v-reglages') majInfoCache();
   window.scrollTo(0, 0);
@@ -872,25 +872,149 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { sy
 /* Liste : observations du registre (tous appareils) + en attente      */
 /* ------------------------------------------------------------------ */
 S.liste = lire('rc_liste', { obs: [], quand: '' });
-const L = { jours: 7 };
-document.querySelectorAll('#l-periode button').forEach(b => b.addEventListener('click', () => {
-  L.jours = Number(b.dataset.v);
-  document.querySelectorAll('#l-periode button').forEach(x => x.classList.toggle('on', x === b));
-  rendreListe(true);
+/* --- Étape 1 de Liste&Edit : filtres (mémorisés sur l'appareil) --- */
+const LF_DEFAUT = { raccourci: 'semaine', du: '', au: '', ouvs: [], types: [], ints: [], statut: '', miennes: false };
+const LF = Object.assign({}, LF_DEFAUT, lire('rc_lfiltres', {}));
+const memoLF = () => ecrire('rc_lfiltres', LF);
+// Dates d'un raccourci (recalculées à chaque ouverture : « 7 derniers jours » reste glissant)
+function datesRaccourci(k) {
+  const d = new Date(); let du = new Date(d);
+  if (k === 'tout') return { du: '', au: '' };
+  if (k === 'hier') { du.setDate(d.getDate() - 1); return { du: isoJour(du), au: '' }; }
+  if (k === 'jour') return { du: isoJour(d), au: '' };
+  if (k === 'semaine') du.setDate(d.getDate() - 6);
+  if (k === 'mois') du = new Date(d.getFullYear(), d.getMonth(), 1);
+  return { du: isoJour(du), au: isoJour(d) };
+}
+const frJ = v => v ? v.split('-').reverse().join('/') : '';
+function textePeriodeListe() {
+  if (!LF.du) return 'Toutes les dates';
+  return (!LF.au || LF.au === LF.du) ? 'Journée du ' + frJ(LF.du) : 'Du ' + frJ(LF.du) + ' au ' + frJ(LF.au);
+}
+function majPeriodeListe() {
+  $('l-du').value = LF.du; $('l-au').value = LF.au;
+  document.querySelectorAll('[data-lraccourci]').forEach(x => x.classList.toggle('primary', x.dataset.lraccourci === LF.raccourci));
+  $('l-periode').textContent = textePeriodeListe();
+}
+document.querySelectorAll('[data-lraccourci]').forEach(b => b.addEventListener('click', () => {
+  LF.raccourci = b.dataset.lraccourci; Object.assign(LF, datesRaccourci(LF.raccourci)); memoLF(); majPeriodeListe();
 }));
-$('l-miennes').addEventListener('change', () => rendreListe(true));
-$('l-ouv').addEventListener('change', () => rendreListe(true));
-$('l-q').addEventListener('input', () => afficherListe());
-function initListeOuvrages() {
-  const so = $('l-ouv'), k = so.value; so.innerHTML = '';
-  so.append(el('option', { value: '' }, 'Tous les ouvrages'));
-  groupesOuvrages().forEach(g => {
-    const og = el('optgroup', { label: g.nom });
-    if (g.ouvrages.length > 1) og.append(el('option', { value: 'G:' + g.nom }, 'Tout : ' + g.nom));
-    g.ouvrages.forEach(o => og.append(el('option', { value: o.code }, o.libelle)));
-    so.append(og);
+['l-du', 'l-au'].forEach(id => $(id).addEventListener('input', () => {
+  LF.raccourci = ''; LF.du = $('l-du').value; LF.au = $('l-au').value; memoLF(); majPeriodeListe();
+}));
+$('l-statut').addEventListener('change', () => { LF.statut = $('l-statut').value; memoLF(); });
+$('l-miennes').addEventListener('change', () => { LF.miennes = $('l-miennes').checked; memoLF(); });
+
+// Liste déroulante à choix multiples (cases à cocher). Aucune case cochée = tout.
+// groupes : [{ nom, items: [{ v, l, d }] }] ; sel : tableau des valeurs cochées (modifié sur place)
+function multiChoix(box, tous, groupes, sel, quandChange) {
+  box.innerHTML = '';
+  const items = groupes.flatMap(g => g.items);
+  const btn = el('button', { type: 'button', class: 'multi-btn' });
+  const pan = el('div', { class: 'multi-pan', hidden: true });
+  const liste = el('div', { class: 'multi-liste' });
+  const q = items.length > 8 ? el('input', { type: 'text', placeholder: 'Filtrer…', autocomplete: 'off' }) : null;
+  const resume = () => {
+    const ls = items.filter(i => sel.indexOf(i.v) >= 0).map(i => i.l);
+    btn.textContent = !ls.length ? tous : ls.length <= 2 ? ls.join(', ') : ls.length + ' sélectionnés : ' + ls.join(', ');
+    btn.classList.toggle('actif', ls.length > 0);
+  };
+  const basculer = (vals, oui) => {
+    vals.forEach(v => { const k = sel.indexOf(v); if (oui && k < 0) sel.push(v); if (!oui && k >= 0) sel.splice(k, 1); });
+    resume(); rendre(); quandChange && quandChange();
+  };
+  function rendre() {
+    liste.innerHTML = '';
+    const f = q ? norm(q.value) : '';
+    groupes.forEach(g => {
+      const vis = g.items.filter(i => !f || norm(i.l + ' ' + (i.d || '') + ' ' + (g.nom || '')).indexOf(f) >= 0);
+      if (!vis.length) return;
+      if (g.nom) {
+        const n = vis.filter(i => sel.indexOf(i.v) >= 0).length;
+        const cb = el('input', { type: 'checkbox' }); cb.checked = n === vis.length; cb.indeterminate = n > 0 && n < vis.length;
+        cb.addEventListener('change', () => basculer(vis.map(i => i.v), cb.checked));
+        liste.append(el('label', { class: 'multi-op multi-g' }, cb, g.nom));
+      }
+      vis.forEach(i => {
+        const cb = el('input', { type: 'checkbox' }); cb.checked = sel.indexOf(i.v) >= 0;
+        cb.addEventListener('change', () => basculer([i.v], cb.checked));
+        liste.append(el('label', { class: 'multi-op' + (g.nom ? ' ind' : '') }, cb, el('span', {}, i.l, i.d ? el('small', {}, ' — ' + i.d) : null)));
+      });
+    });
+    if (!liste.children.length) liste.append(el('p', { class: 'muted small' }, 'Aucun choix'));
+  }
+  if (q) q.addEventListener('input', rendre);
+  btn.addEventListener('click', () => {
+    const ouvrir = pan.hidden;
+    document.querySelectorAll('#l-filtres .multi-pan').forEach(p => { p.hidden = true; });
+    pan.hidden = !ouvrir;
+    if (ouvrir) { if (q) q.value = ''; rendre(); }
   });
-  so.value = k;
+  pan.append(q, liste, el('div', { class: 'multi-acts' },
+    el('button', { type: 'button', class: 'btn small', onclick: () => basculer(sel.slice(), false) }, 'Tout effacer'),
+    el('button', { type: 'button', class: 'btn small primary', onclick: () => { pan.hidden = true; } }, 'OK')));
+  box.append(btn, pan); resume();
+}
+const typesActivite = () => Array.from(new Set((S.ref.intervenants || []).map(i => String(i.type || '').trim()).filter(Boolean)))
+  .sort((a, b) => a.localeCompare(b, 'fr'));
+function rendreMultiIntervenants() {
+  // Les intervenants proposés se limitent aux types d'activité cochés
+  const ints = (S.ref.intervenants || []).filter(i => !LF.types.length || LF.types.indexOf(String(i.type || '').trim()) >= 0);
+  const noms = Array.from(new Set(ints.map(i => i.nom))).sort((a, b) => a.localeCompare(b, 'fr'));
+  const typesDe = n => Array.from(new Set(ints.filter(i => i.nom === n).map(i => i.type).filter(Boolean))).join(', ');
+  for (let k = LF.ints.length - 1; k >= 0; k--) if (noms.indexOf(LF.ints[k]) < 0) LF.ints.splice(k, 1);
+  multiChoix($('l-ints'), 'Tous les intervenants', [{ nom: '', items: noms.map(n => ({ v: n, l: n, d: typesDe(n) })) }], LF.ints, memoLF);
+}
+function initFiltresListe() {
+  if (LF.raccourci) Object.assign(LF, datesRaccourci(LF.raccourci));
+  majPeriodeListe();
+  const codes = (S.ref.ouvrages || []).map(o => o.code);
+  for (let k = LF.ouvs.length - 1; k >= 0; k--) if (codes.indexOf(LF.ouvs[k]) < 0) LF.ouvs.splice(k, 1);
+  multiChoix($('l-ouvs'), 'Tous les ouvrages',
+    groupesOuvrages().map(g => ({ nom: g.ouvrages.length > 1 ? g.nom : '', items: g.ouvrages.map(o => ({ v: o.code, l: o.libelle })) })), LF.ouvs, memoLF);
+  multiChoix($('l-types'), 'Tous les types d\'activité', [{ nom: '', items: typesActivite().map(t => ({ v: t, l: t })) }], LF.types,
+    () => { memoLF(); rendreMultiIntervenants(); });
+  rendreMultiIntervenants();
+  $('l-statut').value = LF.statut; $('l-miennes').checked = !!LF.miennes;
+}
+function initListeOuvrages() { if (!$('l-filtres').hidden) initFiltresListe(); }
+function etapeFiltres() {
+  $('l-resultats').hidden = true; $('l-filtres').hidden = false;
+  initFiltresListe(); window.scrollTo(0, 0);
+}
+function resumeFiltres() {
+  const libO = c => (ouvrage(c) || {}).libelle || c;
+  const p = [textePeriodeListe()];
+  if (LF.ouvs.length) p.push('Ouvrages : ' + LF.ouvs.map(libO).join(', '));
+  if (LF.types.length) p.push('Types : ' + LF.types.join(', '));
+  if (LF.ints.length) p.push('Intervenants : ' + LF.ints.join(', '));
+  if (LF.statut === 'nonleve') p.push('Non levées');
+  if (LF.miennes) p.push('Mes observations');
+  return p.join(' · ');
+}
+$('btn-lafficher').addEventListener('click', () => {
+  if (LF.du && LF.au && LF.au < LF.du) { const t = LF.du; LF.du = LF.au; LF.au = t; memoLF(); }
+  $('l-filtres').hidden = true; $('l-resultats').hidden = false; $('l-q').value = '';
+  $('l-resume').textContent = resumeFiltres();
+  window.scrollTo(0, 0); rendreListe(true);
+});
+$('btn-lfiltres').addEventListener('click', etapeFiltres);
+$('btn-lraz').addEventListener('click', () => {
+  Object.keys(LF_DEFAUT).forEach(k => { LF[k] = Array.isArray(LF_DEFAUT[k]) ? [] : LF_DEFAUT[k]; });
+  Object.assign(LF, datesRaccourci(LF.raccourci)); memoLF(); initFiltresListe(); toast('Filtres effacés');
+});
+$('l-q').addEventListener('input', () => afficherListe());
+// Une observation passe-t-elle les filtres ?
+function passeFiltres(o) {
+  const iso = String(o.date || '').split('/').reverse().join('-');
+  if (LF.du && iso < LF.du) return false;
+  if (LF.du && iso > (LF.au || LF.du)) return false;
+  if (LF.ouvs.length && LF.ouvs.indexOf(o.codeOuvrage) < 0) return false;
+  if (LF.ints.length && !(o.noms || []).some(n => LF.ints.indexOf(n) >= 0)) return false;
+  if (LF.types.length && !(o.intervenants || []).some(s => LF.types.indexOf(parseInterv(s).type.trim()) >= 0)) return false;
+  if (LF.statut === 'nonleve' && o.statut === 'Levé') return false;
+  if (LF.miennes && S.user && String(o.email || '').toLowerCase() !== String(S.user.email || '').toLowerCase()) return false;
+  return true;
 }
 // Miniature Google Drive à la taille demandée (en pixels) : petites images = chargement rapide
 const vignette = (id, w) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + (w || 160);
@@ -909,6 +1033,7 @@ const VIGN_FICHE = Math.round(88 * Math.min(window.devicePixelRatio || 1, 2));  
 const parseInterv = s => { const m = String(s).match(/^(.*) \((.*)\)$/); return m ? { nom: m[1], type: m[2] } : { nom: String(s), type: '' }; };
 
 async function rendreListe(recharger) {
+  if ($('l-resultats').hidden) return;               // encore à l'étape des filtres
   // 1. Observations encore sur l'appareil (pas encore envoyées)
   const att = $('liste-attente'); att.innerHTML = '';
   let enAttente = [];
@@ -932,7 +1057,10 @@ async function rendreListe(recharger) {
   if (recharger !== false && navigator.onLine && S.user) {
     $('l-info').textContent = 'Chargement…';
     try {
-      const r = await api('list', { jours: L.jours, miennes: $('l-miennes').checked, ouvrage: $('l-ouv').value });
+      // jours : compatibilité avec un script serveur plus ancien ; du/au et les listes sont filtrés par le serveur récent
+      const jours = LF.du ? Math.max(1, Math.round((new Date(isoJour(new Date())) - new Date(LF.du)) / 86400000) + 1) : 0;
+      const r = await api('list', { jours, du: LF.du, au: LF.du ? (LF.au || LF.du) : '', miennes: !!LF.miennes, statut: LF.statut,
+        ouvrages: LF.ouvs, noms: LF.ints, types: LF.types });
       S.liste = { obs: r.observations, quand: frDateHeure(new Date()) };
       ecrire('rc_liste', S.liste);
       $('l-info').textContent = '';
@@ -945,8 +1073,9 @@ async function rendreListe(recharger) {
 function afficherListe() {
   const l = $('liste'); l.innerHTML = '';
   const q = norm($('l-q').value);
-  const obs = (S.liste.obs || []).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
-  if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation sur cette période.')); return; }
+  const obs = (S.liste.obs || []).filter(passeFiltres).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
+  $('l-nb').textContent = obs.length ? obs.length + ' observation' + (obs.length > 1 ? 's' : '') : '';
+  if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation avec ces filtres.')); return; }
   obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
     o.miniIds && o.miniIds[0] ? el('img', { class: 'vign zoomable', src: vignette(o.miniIds[0], VIGN), alt: '', loading: 'lazy',
       onclick: ev => { ev.stopPropagation(); ouvrirPhoto(o.miniIds.map(id => ({ distant: id })), 0, ev.currentTarget); } }) : null,
@@ -1109,6 +1238,32 @@ function formObservation(o) {
     try { await api('delete', { id: o.id }); fermerModal(); toast('Observation supprimée'); rendreListe(); }
     catch (e) { toast(e.message, 4500); }
   } }, 'Supprimer') : null;
+  // Des modifications non enregistrées dans la fiche ?
+  const modifsEnCours = () => {
+    if (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') === 0) return true;
+    if (Object.keys(m).some(k => k[0] !== '_')) return true;
+    if (m._photos) { const ph = m._photos(); if (ph.suppr.length || ph.ajout.length) return true; }
+    if (m._clips) { const c = m._clips(); if (c.obs.length || c.act.length) return true; }
+    return false;
+  };
+  // « Créer » : nouvelle observation avec le même ouvrage, le même niveau et les mêmes intervenants (modifiables)
+  const creer = el('button', { type: 'button', class: 'btn', onclick: () => {
+    if (modifsEnCours() && !confirm("Des modifications de cette fiche n'ont pas été enregistrées.\n\nOK : les abandonner et créer une nouvelle observation.\nAnnuler : rester sur la fiche pour les enregistrer.")) return;
+    if (saisieEnCours() && !confirm("Une autre observation est en cours de saisie et n'est pas enregistrée.\n\nOK : l'abandonner et repartir sur une nouvelle saisie.\nAnnuler : rester sur la fiche.")) return;
+    fermerModal();                                    // coupe aussi une dictée en cours dans la fiche
+    viderSaisie();
+    demarrerInspection(o.codeOuvrage);
+    const s = S.session, ouv = ouvrage(o.codeOuvrage);
+    s.niveau = ouv.niveaux ? (o.niveau || '') : '';
+    const interv = (o.intervenants || []).map(parseInterv);
+    const affectes = intervenantsDe(o.codeOuvrage).map(cleInt);
+    s.selection = interv.map(cleInt);
+    s.extras = interv.filter(i => affectes.indexOf(cleInt(i)) < 0);
+    ecrire('rc_session', s);
+    rendreSaisie(); afficher('v-saisie');
+    toast('Nouvelle observation — ' + ouv.libelle + (s.niveau ? ' · ' + s.niveau : '') +
+      (interv.length ? ' — ' + interv.map(i => i.nom).join(', ') : '') + ' (modifiables)', 4500);
+  } }, '＋ Créer');
   const audios = (o.audioObs || []).concat(o.audioAct || []);
   ouvrirModal(
     el('h3', {}, o.ouvrage + (o.niveau ? ' · ' + o.niveau : '')),
@@ -1117,7 +1272,10 @@ function formObservation(o) {
     ...contenu,
     audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
     ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), sup, ok));
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: () => {
+      if (modifsEnCours() && !confirm("Des modifications n'ont pas été enregistrées.\n\nOK : revenir à la liste sans les enregistrer.\nAnnuler : rester sur la fiche.")) return;
+      fermerModal();
+    } }, '← Retour'), creer, sup, ok));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1409,13 +1567,12 @@ function annulerEnregistrement() {          // coupe le micro sans garder l'audi
 }
 function saisieEnCours() {
   const d = S.draft;
-  return !!(Rec.actif || d.photos.length || d.obsAudio.length || d.actAudio.length ||
+  const micSaisie = Rec.actif && String(Rec.actif.champ).indexOf('fiche-') !== 0;
+  return !!(micSaisie || d.photos.length || d.obsAudio.length || d.actAudio.length ||
     $('obs').value.trim() || $('act').value.trim() || $('loc').value.trim());
 }
-$('btn-home').addEventListener('click', () => {
-  if (!S.user) return afficher('v-reglages');
-  if (saisieEnCours() && !confirm((Rec.actif ? 'Un enregistrement vocal est en cours. ' : '') +
-    "L'observation en cours de saisie n'est pas enregistrée.\n\nRevenir à l'accueil et l'annuler ?")) return;
+// Efface la saisie en cours (micro coupé, photos, textes, sons)
+function viderSaisie() {
   annulerEnregistrement();
   const d = S.draft;
   d.photos.forEach(p => URL.revokeObjectURL(p.url));
@@ -1423,6 +1580,12 @@ $('btn-home').addEventListener('click', () => {
   S.draft = nouveauBrouillon();
   $('obs').value = ''; $('act').value = ''; $('loc').value = '';
   ['obs-audios', 'act-audios', 'thumbs'].forEach(id => { $(id).innerHTML = ''; });
+}
+$('btn-home').addEventListener('click', () => {
+  if (!S.user) return afficher('v-reglages');
+  if (saisieEnCours() && !confirm((Rec.actif ? 'Un enregistrement vocal est en cours. ' : '') +
+    "L'observation en cours de saisie n'est pas enregistrée.\n\nRevenir à l'accueil et l'annuler ?")) return;
+  viderSaisie();
   fermerModal();
   S.session = null; ecrire('rc_session', null);
   ecrire('rc_dernier', '');

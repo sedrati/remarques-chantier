@@ -153,3 +153,20 @@ label.check input{width:22px;height:22px}
 .rapide{margin-top:8px;gap:8px}
 .rapide .btn{padding:6px 12px}
 .btn.ok{color:var(--ok);border-color:var(--ok)}
+
+/* Filtres de la liste : listes déroulantes à choix multiples */
+.lbl{font-weight:600;font-size:14px;margin:10px 0 4px}
+.multi{position:relative}
+.multi-btn{width:100%;text-align:left;border:1px solid var(--line);background:#fff;border-radius:10px;padding:11px 34px 11px 12px;font:inherit;font-size:15px;color:var(--txt);cursor:pointer;position:relative;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.multi-btn::after{content:'▾';position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.multi-btn.actif{border-color:var(--accent);background:#fff7f0}
+.multi-pan{border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:4px;padding:8px;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.multi-pan input[type=text]{width:100%;margin-bottom:6px}
+.multi-liste{max-height:300px;overflow:auto}
+.multi-g{font-weight:700;color:var(--navy);margin-top:6px}
+.multi-op{display:flex;align-items:center;gap:10px;padding:7px 4px;margin:0;font-weight:400;font-size:15px;border-bottom:1px solid #f1f1f1;cursor:pointer}
+.multi-op.ind{padding-left:22px}
+.multi-op input{width:20px;height:20px;flex:none}
+.multi-op small{color:var(--muted)}
+.multi-acts{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.resume-filtres{display:flex;gap:10px;align-items:center;border-left:5px solid var(--accent)}

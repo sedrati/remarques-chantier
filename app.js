@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v47';
+const VERSION_CODE = 'v48';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -1313,6 +1313,14 @@ function initRapport() {
 const RF = Object.assign({ ouvs: [], types: [], ints: [] }, lire('rc_rfiltres', {}));
 const memoRF = () => ecrire('rc_rfiltres', RF);
 function initRapportListes() { multiFiltres(RF, memoRF, 'r-ouvs', 'r-types', 'r-ints'); }
+// Effacer les filtres : période remise à aujourd'hui, toutes les listes vidées, toutes les observations
+$('btn-rraz').addEventListener('click', () => {
+  RF.ouvs.length = 0; RF.types.length = 0; RF.ints.length = 0; memoRF();
+  $('r-statut').value = '';
+  $('r-out').innerHTML = ''; $('r-prog').textContent = '';
+  initRapport();
+  toast('Filtres effacés');
+});
 document.querySelectorAll('[data-raccourci]').forEach(b => b.addEventListener('click', () => {
   const d = new Date(), k = b.dataset.raccourci;
   let du = new Date(d), au = new Date(d);

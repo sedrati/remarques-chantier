@@ -1,6 +1,37 @@
 /* Remarques de coordination — application mobile */
 'use strict';
 
+// Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
+// mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
+const VERSION_CODE = 'v42';
+(function verifierCoherence() {
+  const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
+  if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
+  let deja = false; try { deja = sessionStorage.getItem('rc_rechargement') === VERSION_CODE + '/' + vFichier; } catch (e) { }
+  if (deja) return;                                   // déjà tenté une fois : on n'insiste pas (évite une boucle)
+  try { sessionStorage.setItem('rc_rechargement', VERSION_CODE + '/' + vFichier); } catch (e) { }
+  const fin = () => location.reload();
+  try {
+    Promise.resolve('caches' in window ? caches.keys().then(ks => Promise.all(ks.map(k => caches.delete(k)))) : null)
+      .then(() => Promise.all(['index.html', 'app.js', 'version.js', 'report.js', 'style.css', 'config.js'].map(f => fetch(f, { cache: 'reload' }).catch(() => { }))))
+      .then(fin, fin);
+  } catch (e) { fin(); }
+})();
+
+// Toute erreur technique est affichée (au lieu d'un bouton qui « ne fait rien »)
+function afficherErreur(msg) {
+  const t = document.getElementById('toast'); if (!t) return;
+  t.textContent = '⚠ Erreur technique : ' + msg + ' — faites une capture d\'écran pour le support.';
+  t.classList.add('on'); clearTimeout(window.__toastErr); window.__toastErr = setTimeout(() => t.classList.remove('on'), 9000);
+}
+window.addEventListener('error', e => {
+  if (e.target && e.target !== window) return;       // erreurs de chargement d'images : gérées ailleurs
+  afficherErreur((e.message || 'inconnue') + (e.lineno ? ' (ligne ' + e.lineno + ')' : ''));
+});
+window.addEventListener('unhandledrejection', e => {
+  const r = e.reason; afficherErreur((r && r.message) ? r.message : String(r));
+});
+
 const CFG = window.APP_CONFIG;
 const $ = id => document.getElementById(id);
 const IS_ANDROID = /Android/i.test(navigator.userAgent);

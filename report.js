@@ -115,7 +115,11 @@
       });
       y += 6;
     };
-    tableau('Intervenant', compter(o => f.intervenant ? [f.intervenant] : ((o.noms && o.noms.length) ? o.noms : null)));
+    const nomsF = f.noms && f.noms.length ? f.noms : (f.intervenant ? [f.intervenant] : null);
+    tableau('Intervenant', compter(o => {
+      const n = (o.noms || []).filter(x => !nomsF || nomsF.indexOf(x) >= 0);
+      return n.length ? n : null;
+    }));
     const ordreOuv = []; obs.forEach(o => { if (ordreOuv.indexOf(o.ouvrage) < 0) ordreOuv.push(o.ouvrage); });
     tableau('Ouvrage', compter(o => [o.ouvrage]), ordreOuv);
     y += 2;
@@ -286,21 +290,28 @@
     /* ---------------- Critères du rapport (fin, petits caractères) ---------------- */
     {
       const crit = [
-        ['Ouvrage', f.ouvrage || 'Tous'], ['Intervenant', f.intervenant || 'Tous'],
-        ['Observations', f.statut || 'Toutes'], ['Classement', f.tri || 'par date']
+        ['Ouvrages', f.ouvrage || 'Tous'], ['Types d\'activité', f.types || 'Tous'],
+        ['Intervenants', f.intervenant || 'Tous'], ['Observations', f.statut || 'Toutes'],
+        ['Classement', f.tri || 'par date']
       ];
-      place(4 + Math.ceil(crit.length / 2) * 3.6);
+      police('normal', 7.5);
+      const lignesDe = c => { police('bold', 7.5); const l = doc.getTextWidth(c[0] + ' : '); police('normal', 7.5);
+        return { l, t: doc.splitTextToSize(String(c[1]), W / 2 - l - 2) }; };
+      const rangs = [];
+      for (let i = 0; i < crit.length; i += 2) rangs.push([crit[i], crit[i + 1]].filter(Boolean).map(c => Object.assign({ c }, lignesDe(c))));
+      place(4 + 3.6 * Math.min(4, Math.max(...rangs[0].map(x => x.t.length))));
       police('bold', 7.5); couleur(GRIS);
       doc.text('Critères du rapport', M, y + 2.6); y += 3.8;
-      for (let i = 0; i < crit.length; i += 2) {          // 2 critères par ligne
-        [crit[i], crit[i + 1]].filter(Boolean).forEach((c, k) => {
-          const x = M + k * (W / 2);
-          police('bold', 7.5); doc.text(c[0] + ' : ', x, y + 2.6);
-          const l = doc.getTextWidth(c[0] + ' : ');
-          police('normal', 7.5); doc.text(doc.splitTextToSize(String(c[1]), W / 2 - l - 2)[0], x + l, y + 2.6);
+      rangs.forEach(rg => {                               // 2 critères par ligne (un long critère passe à la ligne)
+        const h = Math.max(...rg.map(x => x.t.length)) * 3.2 + 0.4;
+        place(h);
+        rg.forEach((x, k) => {
+          const px = M + k * (W / 2);
+          police('bold', 7.5); couleur(GRIS); doc.text(x.c[0] + ' : ', px, y + 2.6);
+          police('normal', 7.5); doc.text(x.t, px + x.l, y + 2.6, { lineHeightFactor: 1.15 });
         });
-        y += 3.6;
-      }
+        y += h;
+      });
     }
 
     /* ---------------- En-têtes et pieds de page ---------------- */

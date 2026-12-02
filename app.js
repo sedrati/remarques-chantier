@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v46';
+const VERSION_CODE = 'v47';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -946,7 +946,7 @@ function multiChoix(box, tous, groupes, sel, quandChange) {
   if (q) q.addEventListener('input', rendre);
   btn.addEventListener('click', () => {
     const ouvrir = pan.hidden;
-    document.querySelectorAll('#l-filtres .multi-pan').forEach(p => { p.hidden = true; });
+    document.querySelectorAll('.multi-pan').forEach(p => { p.hidden = true; });
     pan.hidden = !ouvrir;
     if (ouvrir) { if (q) q.value = ''; rendre(); }
   });
@@ -957,25 +957,49 @@ function multiChoix(box, tous, groupes, sel, quandChange) {
 }
 const typesActivite = () => Array.from(new Set((S.ref.intervenants || []).map(i => String(i.type || '').trim()).filter(Boolean)))
   .sort((a, b) => a.localeCompare(b, 'fr'));
-function rendreMultiIntervenants() {
+function rendreMultiIntervenants(box, F, memo) {
+  box = box || $('l-ints'); F = F || LF; memo = memo || memoLF;
   // Les intervenants proposés se limitent aux types d'activité cochés
-  const ints = (S.ref.intervenants || []).filter(i => !LF.types.length || LF.types.indexOf(String(i.type || '').trim()) >= 0);
+  const ints = (S.ref.intervenants || []).filter(i => !F.types.length || F.types.indexOf(String(i.type || '').trim()) >= 0);
   const noms = Array.from(new Set(ints.map(i => i.nom))).sort((a, b) => a.localeCompare(b, 'fr'));
   const typesDe = n => Array.from(new Set(ints.filter(i => i.nom === n).map(i => i.type).filter(Boolean))).join(', ');
-  for (let k = LF.ints.length - 1; k >= 0; k--) if (noms.indexOf(LF.ints[k]) < 0) LF.ints.splice(k, 1);
-  multiChoix($('l-ints'), 'Tous les intervenants', [{ nom: '', items: noms.map(n => ({ v: n, l: n, d: typesDe(n) })) }], LF.ints, memoLF);
+  for (let k = F.ints.length - 1; k >= 0; k--) if (noms.indexOf(F.ints[k]) < 0) F.ints.splice(k, 1);
+  multiChoix(box, 'Tous les intervenants', [{ nom: '', items: noms.map(n => ({ v: n, l: n, d: typesDe(n) })) }], F.ints, memo);
 }
 function initFiltresListe() {
   if (LF.raccourci) Object.assign(LF, datesRaccourci(LF.raccourci));
   majPeriodeListe();
   const codes = (S.ref.ouvrages || []).map(o => o.code);
   for (let k = LF.ouvs.length - 1; k >= 0; k--) if (codes.indexOf(LF.ouvs[k]) < 0) LF.ouvs.splice(k, 1);
-  multiChoix($('l-ouvs'), 'Tous les ouvrages',
-    groupesOuvrages().map(g => ({ nom: g.ouvrages.length > 1 ? g.nom : '', items: g.ouvrages.map(o => ({ v: o.code, l: o.libelle })) })), LF.ouvs, memoLF);
-  multiChoix($('l-types'), 'Tous les types d\'activité', [{ nom: '', items: typesActivite().map(t => ({ v: t, l: t })) }], LF.types,
-    () => { memoLF(); rendreMultiIntervenants(); });
-  rendreMultiIntervenants();
+  multiFiltres(LF, memoLF, 'l-ouvs', 'l-types', 'l-ints');
   $('l-statut').value = LF.statut; $('l-miennes').checked = !!LF.miennes;
+}
+// Les trois listes à choix multiples (ouvrages, types d'activité, intervenants), communes à Liste&Edit et au Rapport
+function multiFiltres(F, memo, idOuv, idTypes, idInts) {
+  const codes = (S.ref.ouvrages || []).map(o => o.code);
+  for (let k = F.ouvs.length - 1; k >= 0; k--) if (codes.indexOf(F.ouvs[k]) < 0) F.ouvs.splice(k, 1);
+  multiChoix($(idOuv), 'Tous les ouvrages',
+    groupesOuvrages().map(g => ({ nom: g.ouvrages.length > 1 ? g.nom : '', items: g.ouvrages.map(o => ({ v: o.code, l: o.libelle })) })), F.ouvs, memo);
+  multiChoix($(idTypes), 'Tous les types d\'activité', [{ nom: '', items: typesActivite().map(t => ({ v: t, l: t })) }], F.types,
+    () => { memo(); rendreMultiIntervenants($(idInts), F, memo); });
+  rendreMultiIntervenants($(idInts), F, memo);
+}
+// Libellés courts : un ensemble entièrement coché est nommé par l'ensemble (ex. « Résidences TR1 »)
+function libellesOuvrages(codes) {
+  const r = [];
+  groupesOuvrages().forEach(g => {
+    const pris = g.ouvrages.filter(o => codes.indexOf(o.code) >= 0);
+    if (g.ouvrages.length > 1 && pris.length === g.ouvrages.length) r.push(g.nom);
+    else pris.forEach(o => r.push(o.libelle));
+  });
+  return r;
+}
+// Filtre commun ouvrages / intervenants / types appliqué à une observation
+function passeMulti(o, F) {
+  if (F.ouvs.length && F.ouvs.indexOf(o.codeOuvrage) < 0) return false;
+  if (F.ints.length && !(o.noms || []).some(n => F.ints.indexOf(n) >= 0)) return false;
+  if (F.types.length && !(o.intervenants || []).some(s => F.types.indexOf(parseInterv(s).type.trim()) >= 0)) return false;
+  return true;
 }
 function initListeOuvrages() { if (!$('l-filtres').hidden) initFiltresListe(); }
 function etapeFiltres() {
@@ -985,7 +1009,7 @@ function etapeFiltres() {
 function resumeFiltres() {
   const libO = c => (ouvrage(c) || {}).libelle || c;
   const p = [textePeriodeListe()];
-  if (LF.ouvs.length) p.push('Ouvrages : ' + LF.ouvs.map(libO).join(', '));
+  if (LF.ouvs.length) p.push('Ouvrages : ' + libellesOuvrages(LF.ouvs).join(', '));
   if (LF.types.length) p.push('Types : ' + LF.types.join(', '));
   if (LF.ints.length) p.push('Intervenants : ' + LF.ints.join(', '));
   if (LF.statut === 'nonleve') p.push('Non levées');
@@ -1009,9 +1033,7 @@ function passeFiltres(o) {
   const iso = String(o.date || '').split('/').reverse().join('-');
   if (LF.du && iso < LF.du) return false;
   if (LF.du && iso > (LF.au || LF.du)) return false;
-  if (LF.ouvs.length && LF.ouvs.indexOf(o.codeOuvrage) < 0) return false;
-  if (LF.ints.length && !(o.noms || []).some(n => LF.ints.indexOf(n) >= 0)) return false;
-  if (LF.types.length && !(o.intervenants || []).some(s => LF.types.indexOf(parseInterv(s).type.trim()) >= 0)) return false;
+  if (!passeMulti(o, LF)) return false;
   if (LF.statut === 'nonleve' && o.statut === 'Levé') return false;
   if (LF.miennes && S.user && String(o.email || '').toLowerCase() !== String(S.user.email || '').toLowerCase()) return false;
   return true;
@@ -1287,21 +1309,10 @@ function initRapport() {
   majPeriode();
   initRapportListes();
 }
-function initRapportListes() {
-  const so = $('r-ouv'), kOuv = so.value; so.innerHTML = '';
-  so.append(el('option', { value: '' }, 'Tous les ouvrages'));
-  groupesOuvrages().forEach(g => {
-    const og = el('optgroup', { label: g.nom });
-    if (g.ouvrages.length > 1) og.append(el('option', { value: 'G:' + g.nom }, 'Tout : ' + g.nom));
-    g.ouvrages.forEach(o => og.append(el('option', { value: o.code }, o.libelle)));
-    so.append(og);
-  });
-  so.value = kOuv;
-  const si = $('r-int'), kInt = si.value; si.innerHTML = '';
-  si.append(el('option', { value: '' }, 'Tous les intervenants'));
-  nomsIntervenants().forEach(n => si.append(el('option', { value: n }, n)));
-  si.value = kInt;
-}
+// Filtres à choix multiples du rapport (mémorisés sur l'appareil)
+const RF = Object.assign({ ouvs: [], types: [], ints: [] }, lire('rc_rfiltres', {}));
+const memoRF = () => ecrire('rc_rfiltres', RF);
+function initRapportListes() { multiFiltres(RF, memoRF, 'r-ouvs', 'r-types', 'r-ints'); }
 document.querySelectorAll('[data-raccourci]').forEach(b => b.addEventListener('click', () => {
   const d = new Date(), k = b.dataset.raccourci;
   let du = new Date(d), au = new Date(d);
@@ -1336,9 +1347,9 @@ $('btn-pdf').addEventListener('click', async () => {
     const nAtt = await Q.count();
     if (nAtt) { prog.textContent = 'Envoi des observations en attente…'; await synchroniser(); }
     prog.textContent = 'Lecture des observations…';
-    const filtres = { ouvrage: $('r-ouv').value, intervenant: $('r-int').value, statut: $('r-statut').value };
+    const filtres = { statut: $('r-statut').value, ouvrages: RF.ouvs, noms: RF.ints, types: RF.types };
     const r = await api('report', Object.assign({ du, au }, filtres));
-    let obs = r.observations;
+    let obs = r.observations.filter(o => passeMulti(o, RF));   // aussi filtré ici (serveur d'une version antérieure)
     if (!obs.length) { prog.textContent = ''; return toast('Aucune observation sur cette période avec ces filtres'); }
     const tri = $('r-tri').value;
     const rang = {}; (S.ref.ouvrages || []).forEach((o, i) => { rang[o.libelle] = i; });
@@ -1353,17 +1364,18 @@ $('btn-pdf').addEventListener('click', async () => {
     }
     prog.textContent = 'Mise en page du PDF…';
     await new Promise(res => setTimeout(res, 30));
-    const libOuv = $('r-ouv').selectedOptions[0] ? $('r-ouv').selectedOptions[0].textContent : '';
+    const libOuv = libellesOuvrages(RF.ouvs).join(', ');
     const doc = window.construireRapport(window.jspdf.jsPDF, obs, images, {
       chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom, tri,
       filtres: {
-        ouvrage: filtres.ouvrage ? libOuv.replace(/^Tout : /, '') : '', intervenant: filtres.intervenant,
+        ouvrage: libOuv, intervenant: RF.ints.join(', '), noms: RF.ints.slice(), types: RF.types.join(', '),
         statut: filtres.statut === 'nonleve' ? 'Non levées' : '',
         tri: { date: 'par date', ouvrage: 'par ouvrage', intervenant: 'par intervenant' }[tri]
       }
     });
-    const suffixe = (filtres.intervenant ? '_' + filtres.intervenant : '') + (filtres.ouvrage ? '_' + libOuv.replace(/^Tout : /, '') : '');
-    const nom = ('Remarques_' + du + (au !== du ? '_au_' + au : '') + suffixe).replace(/[^\w\-]+/g, '_') + '.pdf';
+    const court = (t, mot) => t.length ? '_' + (t.length <= 2 ? t.join('_') : t.length + '_' + mot) : '';
+    const suffixe = court(RF.ints, 'intervenants') + court(libellesOuvrages(RF.ouvs), 'ouvrages');
+    const nom = ('Remarques_' + du + (au !== du ? '_au_' + au : '') + suffixe).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-]+/g, '_') + '.pdf';
     const blob = doc.output('blob');
     const url = URL.createObjectURL(blob);
     prog.textContent = obs.length + ' observation(s) — ' + doc.internal.getNumberOfPages() + ' page(s)' +

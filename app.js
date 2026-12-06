@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v55';
+const VERSION_CODE = 'v56';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -517,13 +517,20 @@ S.serveurMarques = lire('rc_marques', false);
 S.langue = lire('rc_langue', 'fr');
 const libMic = () => S.langue === 'darija' ? '🎤 Dicter · دارجة' : '🎤 Dicter';
 function majLangue() {
-  document.querySelectorAll('#c-langue button').forEach(b => b.classList.toggle('on', b.dataset.langue === S.langue));
+  document.querySelectorAll('.seg-langue button').forEach(b => b.classList.toggle('on', b.dataset.langue === S.langue));
   document.querySelectorAll('.btn.mic:not(.rec)').forEach(b => { b.textContent = libMic(); });
 }
-document.querySelectorAll('#c-langue button').forEach(b => b.addEventListener('click', () => {
-  S.langue = b.dataset.langue; ecrire('rc_langue', S.langue); majLangue();
+function choisirLangue(l) {
+  S.langue = l; ecrire('rc_langue', S.langue); majLangue();
   toast(S.langue === 'darija' ? 'Dictée en darija : texte écrit en caractères arabes' : 'Dictée en français');
-}));
+}
+document.querySelectorAll('#c-langue button').forEach(b => b.addEventListener('click', () => choisirLangue(b.dataset.langue)));
+// Même sélecteur dans la fiche de modification (le choix est commun à toute l'application)
+function selecteurLangue() {
+  const seg = el('div', { class: 'seg seg-langue' }, ...[['fr', 'Français'], ['darija', 'الدارجة']].map(([k, l]) =>
+    el('button', { type: 'button', 'data-langue': k, class: k === S.langue ? 'on' : '', lang: k === 'darija' ? 'ar' : 'fr', onclick: () => choisirLangue(k) }, l)));
+  return el('div', { class: 'langue-bar' }, el('span', { class: 'muted small' }, 'Langue de dictée'), seg);
+}
 majLangue();
 function mimeAudio() {
   if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
@@ -1338,7 +1345,7 @@ function formObservation(o) {
         delete c.marque;
       }
     };
-    contenu.push(...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
+    contenu.push(selecteurLangue(), ...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
     contenu.push(el('div', { class: 'grp' }, 'Priorité'), segm(['Normale', 'Urgente'], o.priorite || 'Normale', v => { m.priorite = v; }));
     // Photos
     const suppr = new Set(), ajout = [];

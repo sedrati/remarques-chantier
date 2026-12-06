@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=50">
+<link rel="stylesheet" href="style.css?v=52">
 </head>
 <body>
 
@@ -77,6 +77,13 @@
 
   <!-- ============ SAISIE ============ -->
   <section id="v-saisie" class="view">
+    <div class="langue-bar">
+      <span class="muted small">Langue de dictée</span>
+      <div id="c-langue" class="seg">
+        <button type="button" data-langue="fr">Français</button>
+        <button type="button" data-langue="darija" lang="ar">الدارجة</button>
+      </div>
+    </div>
     <div class="zonebar">
       <div>
         <div id="c-zone" class="zone"></div>
@@ -112,20 +119,20 @@
     <div class="card">
       <div class="row between"><b>Observation</b>
         <button class="btn mic" data-field="obs">🎤 Dicter</button></div>
-      <textarea id="obs" rows="4" placeholder="Décrivez le constat (ou appuyez sur Dicter)"></textarea>
+      <textarea id="obs" dir="auto" rows="4" placeholder="Décrivez le constat (ou appuyez sur Dicter)"></textarea>
       <div id="obs-audios" class="audios"></div>
     </div>
 
     <div class="card">
       <div class="row between"><b>Action à faire</b>
         <button class="btn mic" data-field="act">🎤 Dicter</button></div>
-      <textarea id="act" rows="3" placeholder="Ce qui doit être fait, par qui, pour quand"></textarea>
+      <textarea id="act" dir="auto" rows="3" placeholder="Ce qui doit être fait, par qui, pour quand"></textarea>
       <div id="act-audios" class="audios"></div>
     </div>
 
     <div class="card">
       <label style="margin-top:0">Localisation précise <span class="muted">(facultatif)</span>
-        <input id="loc" type="text" placeholder="Ex. appartement 12, cuisine / gaine technique">
+        <input id="loc" dir="auto" type="text" placeholder="Ex. appartement 12, cuisine / gaine technique">
       </label>
       <div class="row between" style="margin-top:10px">
         <b>Priorité</b>
@@ -257,10 +264,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=50"></script>
-<script src="config.js?v=50"></script>
-<script src="lib/jspdf.umd.min.js?v=50"></script>
-<script src="report.js?v=50"></script>
-<script src="app.js?v=50"></script>
+<script src="version.js?v=52"></script>
+<script src="config.js?v=52"></script>
+<script src="lib/jspdf.umd.min.js?v=52"></script>
+<script src="report.js?v=52"></script>
+<script src="app.js?v=52"></script>
 </body>
 </html>

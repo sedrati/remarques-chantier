@@ -17,6 +17,26 @@
 
     const couleur = c => doc.setTextColor(c[0], c[1], c[2]);
     const police = (style, taille) => { doc.setFont('helvetica', style); doc.setFontSize(taille); };
+    // Texte arabe (darija) : police Noto Naskh Arabic, lignes alignées à droite
+    const ARABE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+    let arabeOk = false;
+    if (opt.policeArabe) {
+      try { doc.addFileToVFS('naskh.ttf', opt.policeArabe); doc.addFont('naskh.ttf', 'naskh', 'normal'); arabeOk = true; } catch (e) { }
+    }
+    // Dessine un paragraphe arabe ; renvoie la hauteur utilisée (muet : mesure seulement)
+    function paragrapheArabe(par, x, larg, taille, lh, yy, muet, avecPlace) {
+      doc.setFont('naskh', 'normal'); doc.setFontSize(taille * 1.15);   // le Naskh paraît plus petit que l'Helvetica
+      lh = lh * 1.12;
+      const lignes = doc.splitTextToSize(par, larg);
+      let h = 0;
+      lignes.forEach(l => {
+        if (avecPlace) { place(lh); yy = y; }
+        if (!muet) doc.text(String(l).trim(), x + larg, yy + h + lh * 0.75, { align: 'right' });
+        if (avecPlace) y += lh; else h += lh;
+      });
+      doc.setFont('helvetica', 'normal');
+      return h;
+    }
     const ligneH = (taille, il) => taille * 0.3528 * (il || 1.35);     // pt -> mm (interligne 1,35 par défaut)
 
     function place(h) {                       // saut de page si la hauteur h ne tient pas
@@ -30,6 +50,7 @@
       const lh = ligneH(taille, il);
       String(texte || '').replace(/\r/g, '').split(/\n+/).forEach(par => {
         par = par.trim(); if (!par) return;
+        if (arabeOk && ARABE.test(par)) { paragrapheArabe(par, x, larg, taille, lh, y, false, true); police('normal', taille); return; }
         const lignes = doc.splitTextToSize(par, larg);
         lignes.forEach((ligne, i) => {
           place(lh);
@@ -193,6 +214,7 @@
           police('normal', TT); couleur(NOIR);
           String(t || '').replace(/\r/g, '').split(/\n+/).forEach(par => {
             par = par.trim(); if (!par) return;
+            if (arabeOk && ARABE.test(par)) { yy += paragrapheArabe(par, xT, wT, TT, lhT, yy, muet, false); police('normal', TT); return; }
             const lignes = doc.splitTextToSize(par, wT);
             lignes.forEach((ligne, k) => {
               if (!muet) {

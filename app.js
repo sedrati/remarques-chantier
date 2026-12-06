@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v50';
+const VERSION_CODE = 'v52';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -251,9 +251,10 @@ function afficher(v) {
   if (v === 'v-reglages') majInfoCache();
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('#nav button[data-v]').forEach(b => b.addEventListener('click', () => {
+document.querySelectorAll('#nav button[data-v]').forEach(b => b.addEventListener('click', async () => {
   if (!S.user) return afficher('v-reglages');
   let v = b.dataset.v;
+  if ($('v-saisie').classList.contains('on') && v !== 'v-saisie' && !(await quitterSaisie())) return;
   if (v === 'v-saisie' && !S.session) v = 'v-zone';
   afficher(v);
 }));
@@ -271,6 +272,7 @@ $('btn-login').addEventListener('click', async () => {
     const r = await api('login');
     S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role;
     S.transcriptionServeur = !!r.transcription; ecrire('rc_transcr', S.transcriptionServeur);
+    S.serveurMarques = !!r.marques; ecrire('rc_marques', S.serveurMarques);
     ecrire('rc_user', S.user);
     await chargerReferentiel();
     rendreReglages();
@@ -309,6 +311,7 @@ async function ping(bavard) {
   try {
     const r = await api('ping');
     S.transcriptionServeur = !!r.transcription; ecrire('rc_transcr', S.transcriptionServeur);
+    S.serveurMarques = !!r.marques; ecrire('rc_marques', S.serveurMarques);
     if (r.utilisateur && (r.utilisateur.nom !== S.user.nom || r.utilisateur.role !== S.user.role)) {
       S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role; ecrire('rc_user', S.user); rendreReglages();
     }
@@ -494,6 +497,20 @@ function rendrePhotos() {
 /* Dictée + enregistrement vocal                                       */
 /* ------------------------------------------------------------------ */
 const Rec = { actif: null };
+// Le serveur (v13 et plus) transcrit lui-même les messages dictés sans connexion
+S.serveurMarques = lire('rc_marques', false);
+// Langue de dictée : français, ou darija écrite en caractères arabes (choix mémorisé sur l'appareil)
+S.langue = lire('rc_langue', 'fr');
+const libMic = () => S.langue === 'darija' ? '🎤 Dicter · دارجة' : '🎤 Dicter';
+function majLangue() {
+  document.querySelectorAll('#c-langue button').forEach(b => b.classList.toggle('on', b.dataset.langue === S.langue));
+  document.querySelectorAll('.btn.mic:not(.rec)').forEach(b => { b.textContent = libMic(); });
+}
+document.querySelectorAll('#c-langue button').forEach(b => b.addEventListener('click', () => {
+  S.langue = b.dataset.langue; ecrire('rc_langue', S.langue); majLangue();
+  toast(S.langue === 'darija' ? 'Dictée en darija : texte écrit en caractères arabes' : 'Dictée en français');
+}));
+majLangue();
 function mimeAudio() {
   if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
   return ['audio/webm;codecs=opus', 'audio/mp4', 'audio/aac', 'audio/ogg;codecs=opus', 'audio/webm']
@@ -524,7 +541,8 @@ async function demarrerEnregistrement(champ, opts) {
   // Le texte dicté s'insère à la position du curseur (ou remplace la sélection) ; sans curseur placé : à la fin
   const deb = memoCurseur(ta);
   const r = { champ, surAudio: opts.surAudio, mr, flux, morceaux: [], t0: Date.now(), ta,
-    avant: ta.value.slice(0, deb[0]), apres: ta.value.slice(deb[1]), finals: '', sess: '', arret: false, srMort: false, niveauMax: 0 };
+    avant: ta.value.slice(0, deb[0]), apres: ta.value.slice(deb[1]), finals: '', sess: '', arret: false, srMort: false, niveauMax: 0,
+    langue: S.langue };
   // Indicateur de niveau du micro (montre que le son est bien capté)
   const piste = flux.getAudioTracks()[0];
   r.micro = piste ? piste.label : '';
@@ -559,7 +577,7 @@ async function demarrerEnregistrement(champ, opts) {
   if (SR) {
     try {
       const sr = new SR();
-      sr.lang = CFG.LANGUE_DICTEE || 'fr-FR';
+      sr.lang = r.langue === 'darija' ? 'ar-MA' : (CFG.LANGUE_DICTEE || 'fr-FR');
       sr.continuous = !IS_ANDROID;      // sur Android : une phrase à la fois, relancée automatiquement
       sr.interimResults = true;
       sr.onresult = ev => {
@@ -635,7 +653,7 @@ async function arreterEnregistrement() {
   Rec.actif = null; r.arret = true;
   clearInterval(r.timer);
   const btn = r.btn;
-  btn.classList.remove('rec'); btn.textContent = '🎤 Dicter';
+  btn.classList.remove('rec'); btn.textContent = libMic();
 
   if (r.sr) {
     await new Promise(res => { r.finFin = res; try { r.sr.stop(); } catch (e) { res(); } setTimeout(res, 1500); });
@@ -657,8 +675,9 @@ async function arreterEnregistrement() {
   // (le serveur ignore lui-même un enregistrement sans parole).
   clearInterval(r.mesure);
   const parole = r.sansMesure || r.niveauMax === 0 || (r.tramesVoix || 0) >= 5 || !!r.finals;
+  let clip = null;
   if (blob.size > 0 && duree >= 1 && parole) {
-    const clip = { blob, duree, mime: blob.type, url: URL.createObjectURL(blob) };
+    clip = { blob, duree, mime: blob.type, url: URL.createObjectURL(blob), langue: r.langue };
     if (r.surAudio) r.surAudio(clip);
     else { S.draft[r.champ + 'Audio'].push(clip); rendreAudios(r.champ); }
   }
@@ -669,18 +688,21 @@ async function arreterEnregistrement() {
     toast('Aucune parole détectée : rien n\'a été ajouté au texte.', 3500);
   } else if (!r.finals && blob.size > 0 && duree >= 1 && S.transcriptionServeur) {
     if (!navigator.onLine) {
-      toast('Voix enregistrée. Hors ligne : le texte sera transcrit automatiquement à l\'envoi.', 4000);
+      transcriptionDifferee(r, clip);
     } else {
       const ph = r.ta.placeholder, avant = r.ta.value;
       const marque = inserer(r.avant, '⏳ transcription…', r.apres);
       r.ta.value = marque.valeur; r.ta.placeholder = '⏳ Transcription en cours…'; r.ta.disabled = true;
+      let echec = null;
       try {
-        const j = await api('transcribe', { audio: { data: await blobVersB64(blob), mime: blob.type } });
+        const j = await api('transcribe', { audio: { data: await blobVersB64(blob), mime: blob.type }, langue: r.langue });
         placerTexte(r.ta, inserer(r.avant, j.texte || '', r.apres));
         if (!j.texte) toast('Aucune parole reconnue dans cet enregistrement');
-      } catch (e) { r.ta.value = avant; toast('Transcription impossible : ' + e.message, 4500); }
+      } catch (e) { r.ta.value = avant; echec = e; }
       r.ta.disabled = false; r.ta.placeholder = ph;
       r.ta.dispatchEvent(new Event('input'));
+      // connexion coupée pendant l'envoi, ou serveur indisponible : transcription plus tard
+      if (echec) transcriptionDifferee(r, clip, erreurReseau(echec) ? '' : echec.message);
     }
   } else if (!r.finals && r.srMort && blob.size > 0) {
     toast("Voix enregistrée, mais la dictée n'a pas fonctionné sur cet appareil. Demandez à l'administrateur d'activer la transcription (clé Gemini).", 5000);
@@ -743,9 +765,11 @@ function lecteurAudio(clip) {
 /* ------------------------------------------------------------------ */
 // Enregistrement : photos et sons sont convertis en texte (base64) avant d'être stockés sur l'appareil.
 // Safari sur iPhone refuse parfois de stocker des fichiers bruts (Blob) dans la base locale.
-$('btn-save').addEventListener('click', async () => {
+$('btn-save').addEventListener('click', () => enregistrerSaisie());
+// Enregistre l'observation en cours de saisie. Renvoie true si elle est enregistrée.
+async function enregistrerSaisie() {
   const btn = $('btn-save');
-  if (btn.disabled) return;
+  if (btn.disabled) return false;
   try {
     if (Rec.actif) await arreterEnregistrement();
     const s = S.session, d = S.draft;
@@ -757,7 +781,8 @@ $('btn-save').addEventListener('click', async () => {
     if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
     btn.disabled = true; btn.textContent = 'Enregistrement…';
     const maintenant = new Date();
-    const enTexte = async arr => Promise.all(arr.map(async a => ({ data: await blobVersB64(a.blob), mime: a.mime, duree: a.duree })));
+    const enTexte = async arr => Promise.all(arr.map(async a => Object.assign({ data: await blobVersB64(a.blob), mime: a.mime, duree: a.duree, langue: a.langue || 'fr' },
+      a.marque ? { marque: a.marque } : {})));   // marque : message vocal à transcrire au retour de la connexion
     const rec = {
       id: uid(), horodatage: maintenant.toISOString(), session: s.id,
       inspecteur: S.user.nom, email: S.user.email,
@@ -774,6 +799,7 @@ $('btn-save').addEventListener('click', async () => {
       // base locale refusée : envoi direct au serveur si le réseau est là
       local = false;
       if (!navigator.onLine) throw new Error("stockage sur l'appareil refusé (" + e.message + ") et pas de réseau");
+      await transcrireEnAttente(rec, true);
       const r = await api('save', { obs: versEnvoi(rec) });
       mettreEnCachePhotos(r, rec);
     }
@@ -795,17 +821,88 @@ $('btn-save').addEventListener('click', async () => {
     window.scrollTo(0, 0);
     toast('Observation enregistrée — ' + frDateHeure(maintenant));
     if (local) synchroniser(); else majReseau();
+    return true;
   } catch (e) {
     toast("L'observation n'a pas pu être enregistrée : " + (e && e.message ? e.message : e) + '. Votre saisie est conservée, réessayez.', 7000);
+    return false;
   } finally {
     btn.disabled = false; btn.textContent = "Enregistrer l'observation";
   }
-});
+}
+
+// Remplace la marque « [🎤 à transcrire …] » par le texte transcrit (ou l'enlève si rien n'a été reconnu)
+function remplacerMarque(texte, marque, t) {
+  texte = String(texte || '');
+  if (t) return texte.replace(marque, t.trim());
+  return texte.replace(marque, '').replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1').trim();
+}
+async function transcrireAudio(a) {
+  const j = await api('transcribe', { audio: { data: a.data || await blobVersB64(a.blob), mime: a.mime }, langue: a.langue || 'fr' });
+  return j.texte || '';
+}
+const erreurReseau = e => !navigator.onLine || e instanceof TypeError;
+// Messages vocaux dictés sans connexion : transcrits avant l'envoi de l'observation.
+// Renvoie false si l'observation doit attendre (nouvel essai à la prochaine synchronisation).
+async function transcrireEnAttente(it, direct) {
+  if (S.serveurMarques) return true;          // serveur récent : il transcrit et remplace les marques dans le Sheet
+  let change = false;
+  for (const [liste, champ] of [['obsAudio', 'observation'], ['actAudio', 'action']]) {
+    for (const a of it[liste] || []) {
+      if (!a.marque) continue;
+      if (String(it[champ] || '').indexOf(a.marque) < 0) { delete a.marque; change = true; continue; }  // marque effacée à la main
+      try {
+        it[champ] = remplacerMarque(it[champ], a.marque, await transcrireAudio(a));
+        delete a.marque; change = true;
+      } catch (e) {
+        if (erreurReseau(e)) throw e;                     // plus de réseau : nouvel essai plus tard
+        it.essaisTranscription = (it.essaisTranscription || 0) + 1; change = true;
+        if (direct || it.essaisTranscription >= 3) {     // le serveur refuse : on n'empêche pas l'envoi de l'observation
+          it[champ] = remplacerMarque(it[champ], a.marque, "[message vocal non transcrit : écouter l'enregistrement]");
+          delete a.marque;
+        } else { if (!direct) await Q.put(it); return false; }
+      }
+    }
+  }
+  if (change && !direct) await Q.put(it);
+  return true;
+}
+// Retour de la connexion pendant la saisie : les marques du brouillon sont transcrites tout de suite
+async function transcrireBrouillon() {
+  for (const champ of ['obs', 'act']) {
+    for (const a of S.draft[champ + 'Audio']) {
+      const ta = $(champ);
+      if (!a.marque || ta.value.indexOf(a.marque) < 0) continue;
+      try {
+        const t = await transcrireAudio(a);
+        if (ta.value.indexOf(a.marque) >= 0) { ta.value = remplacerMarque(ta.value, a.marque, t); ta.dispatchEvent(new Event('input')); }
+        delete a.marque;
+      } catch (e) { return; }
+    }
+  }
+}
+// Message vocal impossible à transcrire maintenant : une marque est placée dans le texte, à l'endroit de la dictée
+function transcriptionDifferee(r, clip, raison) {
+  const marque = '[🎤 à transcrire ' + uid().slice(-4) + ']';
+  if (clip) clip.marque = marque;
+  placerTexte(r.ta, inserer(r.avant, marque, r.apres));
+  r.ta.dispatchEvent(new Event('input'));
+  const fiche = String(r.champ).indexOf('fiche-') === 0;
+  const titre = raison ? 'Transcription impossible pour le moment' : 'Pas de connexion internet';
+  const texte = (raison ? 'Le serveur n\'a pas pu transcrire (' + raison + ').\n\n' : '') + (fiche
+    ? "Votre message vocal est bien conservé dans cette fiche, à l'endroit marqué " + marque + ".\n\n" +
+      "La modification d'une observation déjà envoyée nécessite internet : appuyez sur « Enregistrer » quand la connexion est revenue. " +
+      "La transcription sera faite à ce moment-là. Ne fermez pas la fiche d'ici là."
+    : "Votre message vocal est bien enregistré sur l'appareil.\n\n" +
+      "Il sera transcrit automatiquement dès le retour de la connexion : le texte remplacera la marque " + marque + ".\n\n" +
+      "Vous pouvez continuer et enregistrer l'observation dès maintenant : elle est valablement enregistrée et sera envoyée avec son texte.");
+  choix(titre, texte, [{ k: 'ok', l: 'Compris', cls: 'primary' }]);
+}
 
 // Prépare une observation de la file d'attente pour l'envoi (accepte l'ancien format Blob et le nouveau format texte)
 const enB64 = async x => (typeof x === 'string' ? x : await blobVersB64(x));
 async function versEnvoiAsync(it) {
-  const audio = async arr => Promise.all((arr || []).map(async a => ({ data: a.data || await blobVersB64(a.blob), mime: a.mime, duree: a.duree })));
+  const audio = async arr => Promise.all((arr || []).map(async a => Object.assign({ data: a.data || await blobVersB64(a.blob), mime: a.mime, duree: a.duree,
+    langue: a.langue || 'fr' }, a.marque ? { marque: a.marque } : {})));
   const photos = [];
   for (const p of it.photos || []) photos.push({ full: await enB64(p.full), mini: await enB64(p.mini) });
   const obs = Object.assign({}, it, { photos, audioObs: await audio(it.obsAudio), audioAct: await audio(it.actAudio) });
@@ -840,12 +937,18 @@ async function synchroniser(bavard) {
   try {
     const items = (await Q.all()).sort((a, b) => a.horodatage.localeCompare(b.horodatage));
     for (const it of items) {
+      if (!(await transcrireEnAttente(it))) continue;    // transcription refusée : l'observation attend le prochain envoi
       const r = await api('save', { obs: await versEnvoiAsync(it) });
       mettreEnCachePhotos(r, it);         // les miniatures de ses propres photos vont directement dans le cache
       await Q.del(it.id);
       const hist = lire('rc_hist', []);
       const h = hist.find(x => x.id === it.id);
-      if (h) { h.statut = 'ok'; if (r.observation && h.obs === '(message vocal)') h.obs = r.observation; ecrire('rc_hist', hist); }
+      if (h) {
+        h.statut = 'ok';
+        if (r.observation && h.obs === '(message vocal)') h.obs = r.observation;
+        if (String(h.obs).indexOf('[🎤') >= 0 && it.observation) h.obs = it.observation;
+        ecrire('rc_hist', hist);
+      }
       envoyes++;
       if (typeof r.nbObs !== 'number' && typeof S.nbObs === 'number') { S.nbObs++; ecrire('rc_nbobs', S.nbObs); }
     }
@@ -867,7 +970,7 @@ async function majReseau() {
     : syncEnCours ? 'Envoi…' : (n ? n + ' en attente' : 'En ligne');
   const b = $('badge'); b.hidden = !n; b.textContent = n;
 }
-window.addEventListener('online', () => synchroniser());
+window.addEventListener('online', () => { transcrireBrouillon(); synchroniser(); });
 window.addEventListener('offline', majReseau);
 $('btn-sync').addEventListener('click', () => synchroniser(true));
 setInterval(() => synchroniser(), 60000);
@@ -988,6 +1091,16 @@ function multiFiltres(F, memo, idOuv, idTypes, idInts) {
   multiChoix($(idTypes), 'Tous les types d\'activité', [{ nom: '', items: typesActivite().map(t => ({ v: t, l: t })) }], F.types,
     () => { memo(); rendreMultiIntervenants($(idInts), F, memo); });
   rendreMultiIntervenants($(idInts), F, memo);
+}
+function chargerPoliceArabe() {
+  if (window.POLICE_ARABE) return Promise.resolve(window.POLICE_ARABE);
+  return new Promise((ok, ko) => {
+    const sc = document.createElement('script');
+    sc.src = 'lib/naskh.js?v=' + VERSION_CODE;
+    sc.onload = () => window.POLICE_ARABE ? ok(window.POLICE_ARABE) : ko(new Error('police absente'));
+    sc.onerror = () => ko(new Error('chargement impossible'));
+    document.head.append(sc);
+  });
 }
 // Libellés courts : un ensemble entièrement coché est nommé par l'ensemble (ex. « Résidences TR1 »)
 function libellesOuvrages(codes) {
@@ -1176,8 +1289,8 @@ function formObservation(o) {
       el('b', {}, i.nom), el('span', {}, i.type))); }); };
     rendreInt(); contenu.push(el('div', { class: 'grp' }, 'Intervenant(s)'), ib);
     // Textes
-    const tObs = el('textarea', { rows: 4 }); tObs.value = o.observation || ''; tObs.addEventListener('input', () => { m.observation = tObs.value.trim(); });
-    const tAct = el('textarea', { rows: 3 }); tAct.value = o.action || ''; tAct.addEventListener('input', () => { m.action = tAct.value.trim(); });
+    const tObs = el('textarea', { rows: 4, dir: 'auto' }); tObs.value = o.observation || ''; tObs.addEventListener('input', () => { m.observation = tObs.value.trim(); });
+    const tAct = el('textarea', { rows: 3, dir: 'auto' }); tAct.value = o.action || ''; tAct.addEventListener('input', () => { m.action = tAct.value.trim(); });
     const tLoc = el('input', { type: 'text' }); tLoc.value = o.localisation || ''; tLoc.addEventListener('input', () => { m.localisation = tLoc.value.trim(); });
     // Dictée dans la fiche : le texte dicté s'ajoute à la fin du texte existant, la voix est jointe à l'observation
     const clips = { obs: [], act: [] };
@@ -1192,10 +1305,24 @@ function formObservation(o) {
         const id = 'fiche-' + cle;
         if (Rec.actif) { const etait = Rec.actif.champ; await arreterEnregistrement(); if (etait === id) return; }
         demarrerEnregistrement(id, { ta, btn, boite, surAudio: c => { clips[cle].push(c); rendreClips(); } });
-      } }, '🎤 Dicter');
+      } }, libMic());
       return [el('div', { class: 'row between', style: 'margin-top:10px' }, el('b', {}, titre), btn), ta, boite];
     };
     m._clips = () => clips;
+    // Messages vocaux dictés sans connexion dans la fiche : transcrits au moment de l'enregistrement
+    m._transcrire = async () => {
+      if (S.serveurMarques) return;            // le serveur s'en charge à l'enregistrement
+      for (const [cle, ta] of [['obs', tObs], ['act', tAct]]) for (const c of clips[cle]) {
+        if (!c.marque) continue;
+        if (ta.value.indexOf(c.marque) >= 0) {
+          let t;
+          try { t = await transcrireAudio(c); }
+          catch (e) { if (erreurReseau(e)) throw new Error('connexion perdue, réessayez'); t = "[message vocal non transcrit : écouter l'enregistrement]"; }
+          ta.value = remplacerMarque(ta.value, c.marque, t); ta.dispatchEvent(new Event('input'));
+        }
+        delete c.marque;
+      }
+    };
     contenu.push(...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
     contenu.push(el('div', { class: 'grp' }, 'Priorité'), segm(['Normale', 'Urgente'], o.priorite || 'Normale', v => { m.priorite = v; }));
     // Photos
@@ -1232,13 +1359,15 @@ function formObservation(o) {
       el('p', { class: 'muted small' }, "Seul l'auteur (" + (o.email || '?') + ") ou un administrateur peut modifier le contenu. Vous pouvez changer le statut."));
   }
 
-  const ok = el('button', { class: 'btn primary', onclick: async () => {
-    if (!navigator.onLine) return toast('Modification impossible hors ligne');
+  // Enregistre les modifications de la fiche. Renvoie true si c'est fait (la fiche est alors fermée).
+  const enregistrerFiche = async () => {
+    if (!navigator.onLine) { toast('Modification impossible hors ligne : réessayez quand la connexion sera revenue', 4500); return false; }
     if (Rec.actif) await arreterEnregistrement();
-    const modif = Object.assign({}, m); delete modif._photos; delete modif._clips;
-    if (droits && m.intervenants && !m.intervenants.length) return toast('Gardez au moins un intervenant');
+    if (droits && m.intervenants && !m.intervenants.length) { toast('Gardez au moins un intervenant'); return false; }
     ok.disabled = true;
     try {
+      if (droits && m._transcrire) await m._transcrire();
+      const modif = Object.assign({}, m); Object.keys(modif).filter(k => k[0] === '_').forEach(k => delete modif[k]);
       if (droits) {
         const ph = m._photos();
         if (ph.suppr.length) modif.photosSuppr = ph.suppr;
@@ -1246,7 +1375,8 @@ function formObservation(o) {
         for (const [cle, champ] of [['obs', 'audioObsAjout'], ['act', 'audioActAjout']]) {
           if (cl[cle].length) {
             modif[champ] = [];
-            for (const c of cl[cle]) modif[champ].push({ data: await blobVersB64(c.blob), mime: c.mime, duree: c.duree });
+            for (const c of cl[cle]) modif[champ].push(Object.assign({ data: await blobVersB64(c.blob), mime: c.mime, duree: c.duree, langue: c.langue || 'fr' },
+              c.marque ? { marque: c.marque } : {}));
           }
         }
         if (ph.ajout.length) {
@@ -1255,11 +1385,13 @@ function formObservation(o) {
           for (const p of ph.ajout) modif.photosAjout.push({ full: await blobVersB64(p.full), mini: await blobVersB64(p.mini) });
         }
       }
-      if (!Object.keys(modif).length) { fermerModal(); return; }
+      if (!Object.keys(modif).length) { fermerModal(); return true; }
       await api('update', { id: o.id, modif });
       fermerModal(); toast('Observation modifiée'); rendreListe();
-    } catch (e) { toast(e.message, 4500); ok.disabled = false; }
-  } }, 'Enregistrer');
+      return true;
+    } catch (e) { toast(e.message, 4500); ok.disabled = false; return false; }
+  };
+  const ok = el('button', { class: 'btn primary', onclick: () => enregistrerFiche() }, 'Enregistrer');
   const sup = droits ? el('button', { class: 'btn danger', onclick: async () => {
     if (!confirm("Supprimer définitivement cette observation ? Ses photos et enregistrements iront dans la corbeille Google Drive (récupérables 30 jours).")) return;
     try { await api('delete', { id: o.id }); fermerModal(); toast('Observation supprimée'); rendreListe(); }
@@ -1273,10 +1405,23 @@ function formObservation(o) {
     if (m._clips) { const c = m._clips(); if (c.obs.length || c.act.length) return true; }
     return false;
   };
+  // Quitter la fiche avec des modifications non enregistrées : Enregistrer / Abandonner / Rester
+  const garde = async () => {
+    if (!modifsEnCours()) return true;
+    const k = await choix('Modifications non enregistrées', "Des modifications de cette fiche n'ont pas été enregistrées.", [
+      { k: 'save', l: '💾 Enregistrer', cls: 'primary' },
+      { k: 'drop', l: 'Abandonner', cls: 'danger' },
+      { k: null, l: 'Rester sur la fiche' }]);
+    if (k === 'save') return enregistrerFiche();
+    return k === 'drop';
+  };
   // « Créer » : nouvelle observation avec le même ouvrage, le même niveau et les mêmes intervenants (modifiables)
-  const creer = el('button', { type: 'button', class: 'btn', onclick: () => {
-    if (modifsEnCours() && !confirm("Des modifications de cette fiche n'ont pas été enregistrées.\n\nOK : les abandonner et créer une nouvelle observation.\nAnnuler : rester sur la fiche pour les enregistrer.")) return;
-    if (saisieEnCours() && !confirm("Une autre observation est en cours de saisie et n'est pas enregistrée.\n\nOK : l'abandonner et repartir sur une nouvelle saisie.\nAnnuler : rester sur la fiche.")) return;
+  const creer = el('button', { type: 'button', class: 'btn', onclick: async () => {
+    if (!(await garde())) return;
+    if (!(await quitterSaisie())) {                      // « Rester » : on reste sur la fiche ; champ manquant : retour à la saisie
+      if ($('v-saisie').classList.contains('on')) fermerModal();
+      return;
+    }
     fermerModal();                                    // coupe aussi une dictée en cours dans la fiche
     viderSaisie();
     demarrerInspection(o.codeOuvrage);
@@ -1299,10 +1444,10 @@ function formObservation(o) {
     ...contenu,
     audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
     ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: () => {
-      if (modifsEnCours() && !confirm("Des modifications n'ont pas été enregistrées.\n\nOK : revenir à la liste sans les enregistrer.\nAnnuler : rester sur la fiche.")) return;
-      fermerModal();
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: async () => {
+      if (await garde()) fermerModal();
     } }, '← Retour'), creer, sup, ok));
+  S.gardeModal = garde;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1375,11 +1520,17 @@ $('btn-pdf').addEventListener('click', async () => {
       const r = await obtenirImages(ids, t => { prog.textContent = t; });
       images = r.images; introuvables = r.introuvables;
     }
+    // Texte en darija (caractères arabes) : la police arabe est chargée seulement si nécessaire
+    let policeArabe = null;
+    if (obs.some(o => /[\u0600-\u06FF]/.test((o.observation || '') + (o.action || '')))) {
+      prog.textContent = 'Chargement de la police arabe…';
+      try { policeArabe = await chargerPoliceArabe(); } catch (e) { toast('Police arabe indisponible : le texte arabe sera mal affiché', 4000); }
+    }
     prog.textContent = 'Mise en page du PDF…';
     await new Promise(res => setTimeout(res, 30));
     const libOuv = libellesOuvrages(RF.ouvs).join(', ');
     const doc = window.construireRapport(window.jspdf.jsPDF, obs, images, {
-      chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom, tri,
+      chantier: CFG.NOM_CHANTIER, du, au, genere: new Date(), auteur: S.user.nom, tri, policeArabe,
       filtres: {
         ouvrage: libOuv, intervenant: RF.ints.join(', '), noms: RF.ints.slice(), types: RF.types.join(', '),
         statut: filtres.statut === 'nonleve' ? 'Non levées' : '',
@@ -1409,15 +1560,33 @@ $('btn-pdf').addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 /* Administration : utilisateurs et intervenants                       */
 /* ------------------------------------------------------------------ */
+// Fenêtre de choix (au-dessus de tout, y compris de la fiche). Renvoie la clé du bouton choisi (null : fermée)
+// boutons : [{ k, l, cls }]
+function choix(titre, texte, boutons) {
+  return new Promise(res => {
+    const fond = el('div', { class: 'choix-fond' });
+    const fermer = k => { fond.remove(); res(k); };
+    fond.append(el('div', { class: 'choix', role: 'dialog' }, el('h3', {}, titre), el('p', {}, texte),
+      el('div', { class: 'choix-btns' }, ...boutons.map(b => el('button', { type: 'button', class: 'btn ' + (b.cls || ''), onclick: () => fermer(b.k) }, b.l)))));
+    fond.addEventListener('click', e => { if (e.target === fond) fermer(null); });
+    document.body.append(fond);
+  });
+}
 function ouvrirModal(...contenu) {
+  S.gardeModal = null;
   const box = $('modal-box'); box.innerHTML = ''; box.append(...contenu.filter(Boolean));
   $('modal').hidden = false;
 }
 function fermerModal() {
   if (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') === 0) annulerEnregistrement();
-  $('modal').hidden = true; $('modal-box').innerHTML = '';
+  $('modal').hidden = true; $('modal-box').innerHTML = ''; S.gardeModal = null;
 }
-$('modal').addEventListener('click', e => { if (e.target.id === 'modal') fermerModal(); });
+// Clic à côté de la fiche : même contrôle que « Retour » (modifications non enregistrées)
+$('modal').addEventListener('click', async e => {
+  if (e.target.id !== 'modal') return;
+  if (S.gardeModal && !(await S.gardeModal())) return;
+  fermerModal();
+});
 
 function resumeOuvrages(codes) {
   if (!codes.length) return 'Aucun ouvrage';
@@ -1582,7 +1751,7 @@ function annulerEnregistrement() {          // coupe le micro sans garder l'audi
   Rec.actif = null; r.arret = true;
   clearInterval(r.timer);
   const btn = r.btn;
-  if (btn) { btn.classList.remove('rec'); btn.textContent = '🎤 Dicter'; }
+  if (btn) { btn.classList.remove('rec'); btn.textContent = libMic(); }
   try { if (r.sr) r.sr.abort(); } catch (e) { }
   try { r.mr.ondataavailable = null; r.mr.onstop = null; r.mr.stop(); } catch (e) { }
   try { r.flux.getTracks().forEach(t => t.stop()); } catch (e) { }
@@ -1596,6 +1765,23 @@ function saisieEnCours() {
   return !!(micSaisie || d.photos.length || d.obsAudio.length || d.actAudio.length ||
     $('obs').value.trim() || $('act').value.trim() || $('loc').value.trim());
 }
+// Quitter une saisie non enregistrée : Enregistrer / Abandonner / Rester. Renvoie true si on peut partir.
+async function quitterSaisie() {
+  if (!saisieEnCours()) return true;
+  const k = await choix('Observation non enregistrée',
+    (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') !== 0 ? 'Un enregistrement vocal est en cours.\n' : '') +
+    "L'observation en cours de saisie n'a pas été enregistrée.", [
+      { k: 'save', l: '💾 Enregistrer', cls: 'primary' },
+      { k: 'drop', l: 'Abandonner', cls: 'danger' },
+      { k: null, l: 'Rester sur la saisie' }]);
+  if (k === 'save') {
+    if (await enregistrerSaisie()) return true;
+    afficher('v-saisie'); return false;                 // champ manquant : on reste pour compléter
+  }
+  if (k === 'drop') { viderSaisie(); toast('Saisie abandonnée'); return true; }
+  return false;
+}
+window.addEventListener('beforeunload', e => { if (saisieEnCours()) { e.preventDefault(); e.returnValue = ''; } });
 // Efface la saisie en cours (micro coupé, photos, textes, sons)
 function viderSaisie() {
   annulerEnregistrement();
@@ -1606,10 +1792,9 @@ function viderSaisie() {
   $('obs').value = ''; $('act').value = ''; $('loc').value = '';
   ['obs-audios', 'act-audios', 'thumbs'].forEach(id => { $(id).innerHTML = ''; });
 }
-$('btn-home').addEventListener('click', () => {
+$('btn-home').addEventListener('click', async () => {
   if (!S.user) return afficher('v-reglages');
-  if (saisieEnCours() && !confirm((Rec.actif ? 'Un enregistrement vocal est en cours. ' : '') +
-    "L'observation en cours de saisie n'est pas enregistrée.\n\nRevenir à l'accueil et l'annuler ?")) return;
+  if (!(await quitterSaisie())) return;
   viderSaisie();
   fermerModal();
   S.session = null; ecrire('rc_session', null);
@@ -1623,9 +1808,7 @@ $('btn-home').addEventListener('click', () => {
 /* Actualiser : charge la dernière version de l'application et des listes */
 /* ------------------------------------------------------------------ */
 $('btn-actualiser').addEventListener('click', async () => {
-  const d = S.draft;
-  const brouillon = d.photos.length || d.obsAudio.length || d.actAudio.length || $('obs').value.trim() || $('act').value.trim();
-  if (brouillon && !confirm("Une observation en cours de saisie n'est pas enregistrée et sera perdue. Actualiser quand même ?")) return;
+  if (!(await quitterSaisie())) return;
   if (!navigator.onLine) return toast('Pas de réseau : actualisation impossible pour le moment');
   if (Rec.actif) await arreterEnregistrement();
   toast('Actualisation…');

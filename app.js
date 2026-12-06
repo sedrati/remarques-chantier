@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v56';
+const VERSION_CODE = 'v58';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -329,7 +329,9 @@ async function ping(bavard) {
     if (r.utilisateur && (r.utilisateur.nom !== S.user.nom || r.utilisateur.role !== S.user.role)) {
       S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role; ecrire('rc_user', S.user); rendreReglages();
     }
-    $('s-info').textContent = 'Connexion OK' + (r.transcription ? ' — transcription de secours active' : '');
+    S.versionServeur = r.version || ''; ecrire('rc_vserveur', S.versionServeur);
+    $('s-info').textContent = 'Connexion OK — serveur ' + ((String(r.version || '').match(/v\d+/) || ['ancien'])[0]) +
+      (r.transcription ? ' — transcription active' : '');
     if (bavard) toast('Connexion au serveur OK');
   } catch (e) {
     $('s-info').textContent = navigator.onLine ? 'Connexion impossible : ' + e.message : 'Hors ligne : travail en local';
@@ -399,6 +401,8 @@ function rendreZone() {
 }
 function demarrerInspection(code) {
   const o = ouvrage(code);
+  S.dejaEnregistree = false; S.modifiee = false;     // nouvelle inspection : rien d'enregistré encore
+  try { majBoutonEnregistrer(); } catch (e) { }
   const ancien = S.session;
   S.session = {
     id: uid(), ouvrage: code, niveau: (o.niveaux && ancien && ancien.niveau) || '',
@@ -800,7 +804,7 @@ async function enregistrerSaisie() {
     if (!obs && !d.photos.length && !d.obsAudio.length) return toast('Ajoutez au moins une photo, un texte ou un enregistrement vocal');
     const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type }));
     if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
-    btn.disabled = true; btn.textContent = 'Enregistrement…';
+    btn.disabled = true; btn.textContent = 'Enregistrement…'; btn.dataset.occupe = '1';
     const maintenant = new Date();
     const enTexte = async arr => Promise.all(arr.map(async a => Object.assign({ data: await blobVersB64(a.blob), mime: a.mime, duree: a.duree, langue: a.langue || 'fr' },
       a.marque ? { marque: a.marque } : {})));   // marque : message vocal à transcrire au retour de la connexion
@@ -841,13 +845,15 @@ async function enregistrerSaisie() {
     rendreSaisie();
     window.scrollTo(0, 0);
     toast('Observation enregistrée — ' + frDateHeure(maintenant));
+    S.dejaEnregistree = true; S.modifiee = false;
     if (local) synchroniser(); else majReseau();
     return true;
   } catch (e) {
     toast("L'observation n'a pas pu être enregistrée : " + (e && e.message ? e.message : e) + '. Votre saisie est conservée, réessayez.', 7000);
     return false;
   } finally {
-    btn.disabled = false; btn.textContent = "Enregistrer l'observation";
+    delete btn.dataset.occupe; btn.disabled = false;
+    majBoutonEnregistrer();
   }
 }
 
@@ -1856,6 +1862,12 @@ function formIntervenant(i, depuisChantier) {
       const r = i ? await api('admin_interv', { interv: Object.assign(x, { row: i.row, nomOriginal: i.nom, typeOriginal: i.type }) })
                   : await api(S.user.role === 'Admin' && !depuisChantier ? 'admin_interv' : 'add_interv', { interv: x });
       S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
+      // Serveur trop ancien : le numéro n'a pas été enregistré
+      if (x.telephone && !(r.intervenants || []).some(y => 'telephone' in y)) {
+        await choix('Numéro non enregistré', "Le script serveur n'est pas à jour : il ne sait pas encore enregistrer les numéros de téléphone.\n\n" +
+          "Collez la dernière version de Code.gs (v14 ou plus) dans Apps Script, puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version. " +
+          "Ressaisissez ensuite le numéro.", [{ k: 'ok', l: 'Compris', cls: 'primary' }]);
+      }
       if (depuisChantier && s) {
         const k = nom.value.trim().toUpperCase() + '|' + type.value.trim();
         const trouve = (S.ref.intervenants || []).find(y => cleInt(y).toUpperCase() === k.toUpperCase());
@@ -1905,15 +1917,15 @@ function annulerEnregistrement() {          // coupe le micro sans garder l'audi
 function saisieEnCours() {
   const d = S.draft;
   const micSaisie = Rec.actif && String(Rec.actif.champ).indexOf('fiche-') !== 0;
-  return !!(micSaisie || d.photos.length || d.obsAudio.length || d.actAudio.length ||
+  return !!(micSaisie || S.modifiee || d.photos.length || d.obsAudio.length || d.actAudio.length ||
     $('obs').value.trim() || $('act').value.trim() || $('loc').value.trim());
 }
 // Quitter une saisie non enregistrée : Enregistrer / Abandonner / Rester. Renvoie true si on peut partir.
 async function quitterSaisie() {
   if (!saisieEnCours()) return true;
-  const k = await choix('Observation non enregistrée',
+  const k = await choix('Modifications non enregistrées',
     (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') !== 0 ? 'Un enregistrement vocal est en cours.\n' : '') +
-    "L'observation en cours de saisie n'a pas été enregistrée.", [
+    "Des modifications ont été faites dans la saisie et ne sont pas enregistrées.\n\nVoulez-vous les enregistrer ou les abandonner ?", [
       { k: 'save', l: '💾 Enregistrer', cls: 'primary' },
       { k: 'drop', l: 'Abandonner', cls: 'danger' },
       { k: null, l: 'Rester sur la saisie' }]);
@@ -1928,13 +1940,35 @@ window.addEventListener('beforeunload', e => { if (saisieEnCours()) { e.preventD
 // Efface la saisie en cours (micro coupé, photos, textes, sons)
 function viderSaisie() {
   annulerEnregistrement();
+  S.modifiee = false; S.dejaEnregistree = false;
   const d = S.draft;
   d.photos.forEach(p => URL.revokeObjectURL(p.url));
   d.obsAudio.concat(d.actAudio).forEach(a => URL.revokeObjectURL(a.url));
   S.draft = nouveauBrouillon();
   $('obs').value = ''; $('act').value = ''; $('loc').value = '';
   ['obs-audios', 'act-audios', 'thumbs'].forEach(id => { $(id).innerHTML = ''; });
+  majBoutonEnregistrer();
 }
+/* Bouton d'enregistrement : « ✓ Déjà enregistrée » juste après un enregistrement,
+   « Enregistrer l'observation » dès qu'on touche à quelque chose (ouvrage, niveau, intervenants, texte, photos, voix) */
+function majBoutonEnregistrer() {
+  const b = $('btn-save'); if (!b || b.dataset.occupe) return;
+  const fait = S.dejaEnregistree && !S.modifiee;
+  b.disabled = fait;
+  b.classList.toggle('fait', fait);
+  b.textContent = fait ? '✓ Déjà enregistrée' : "Enregistrer l'observation";
+}
+function marquerModifiee() { if (!S.modifiee) { S.modifiee = true; majBoutonEnregistrer(); } }
+(() => {
+  const v = $('v-saisie');
+  v.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b || b.id === 'btn-save' || b.closest('#c-langue')) return;   // la langue de dictée n'est pas une modification
+    marquerModifiee();
+  }, true);
+  v.addEventListener('input', marquerModifiee, true);
+  v.addEventListener('change', marquerModifiee, true);              // photos ajoutées (appareil photo, galerie)
+})();
 $('btn-home').addEventListener('click', async () => {
   if (!S.user) return afficher('v-reglages');
   if (!(await quitterSaisie())) return;

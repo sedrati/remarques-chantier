@@ -196,3 +196,5 @@ textarea[dir=auto],input[dir=auto]{unicode-bidi:plaintext}
 .wa-barre .row{gap:6px;margin-top:6px}
 .btn.wa{border-color:#25d366;color:#128c4a;background:#fff}
 .choix-btns .btn{white-space:normal}
+
+#btn-save.fait{background:#e8f5e9;color:var(--ok);border-color:var(--ok);opacity:1}

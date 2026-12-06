@@ -190,3 +190,9 @@ textarea[dir=auto],input[dir=auto]{unicode-bidi:plaintext}
 #nav button[data-v=v-saisie] span{overflow:hidden;text-overflow:ellipsis;padding:0 2px}
 #nav button[hidden]{display:none}
 #nav button[data-v=v-saisie]{flex:1.5}#nav button[data-v=v-saisie] span{font-size:10.5px}
+
+/* Envoi WhatsApp */
+.wa-barre{margin:8px 0 10px;padding:8px 10px;border:1px solid #cdeccf;background:#f3fbf4;border-radius:10px}
+.wa-barre .row{gap:6px;margin-top:6px}
+.btn.wa{border-color:#25d366;color:#128c4a;background:#fff}
+.choix-btns .btn{white-space:normal}

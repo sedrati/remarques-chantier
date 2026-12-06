@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v54';
+const VERSION_CODE = 'v55';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -1229,6 +1229,7 @@ function afficherListe() {
   const q = norm($('l-q').value);
   const obs = (S.liste.obs || []).filter(passeFiltres).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
   $('l-nb').textContent = obs.length ? obs.length + ' observation' + (obs.length > 1 ? 's' : '') : '';
+  $('l-wa').replaceChildren(...[obs.length ? barreWhatsApp(obs, 'Envoyer sur WhatsApp les observations affichées qui concernent :') : null].filter(Boolean));
   if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation avec ces filtres.')); return; }
   obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
     o.miniIds && o.miniIds[0] ? el('img', { class: 'vign zoomable', src: vignette(o.miniIds[0], VIGN), alt: '', loading: 'lazy',
@@ -1458,6 +1459,7 @@ function formObservation(o) {
     ...contenu,
     audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
     ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
+    barreWhatsApp([o], 'Envoyer cette observation sur WhatsApp à :'),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: async () => {
       if (await garde()) fermerModal();
     } }, '← Retour'), creer, sup, ok));
@@ -1612,6 +1614,117 @@ function resumeOuvrages(codes) {
   }).filter(Boolean).join(' ; ');
 }
 
+/* ------------------------------------------------------------------ */
+/* Envoi sur WhatsApp                                                  */
+/* ------------------------------------------------------------------ */
+// Numéro d'un intervenant (n'importe laquelle de ses lignes)
+function telephoneDe(nom) {
+  const n = String(nom || '').trim().toUpperCase();
+  const x = (S.ref.intervenants || []).find(i => String(i.nom).toUpperCase() === n && String(i.telephone || '').trim());
+  return x ? String(x.telephone).trim() : '';
+}
+// Numéro au format international pour WhatsApp (Maroc par défaut) : 0612345678 → 212612345678
+function numeroWhatsApp(t) {
+  let d = String(t || '').trim();
+  const plus = d[0] === '+';
+  d = d.replace(/\D/g, '');
+  if (!d) return '';
+  if (!plus && d.indexOf('00') === 0) d = d.slice(2);
+  else if (!plus && d[0] === '0' && d.length === 10) d = '212' + d.slice(1);
+  else if (!plus && d.length === 9 && /^[5-7]/.test(d)) d = '212' + d;     // 0 de tête perdu dans le tableur
+  return d.length >= 11 && d.length <= 15 ? d : '';
+}
+// Intervenants ayant un numéro, parmi ceux des observations données : [{ nom, tel, obs: [...] }]
+function destinatairesWhatsApp(obs) {
+  const m = {};
+  obs.forEach(o => (o.noms && o.noms.length ? o.noms : (o.intervenants || []).map(x => parseInterv(x).nom)).forEach(n => {
+    const tel = numeroWhatsApp(telephoneDe(n));
+    if (!tel) return;
+    (m[n] = m[n] || { nom: n, tel, obs: [] }).obs.push(o);
+  }));
+  return Object.values(m).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+}
+function texteWhatsApp(dest, obs) {
+  const L = ['*' + (CFG.NOM_CHANTIER || 'Chantier') + ' — Remarques de coordination*',
+    'À l\'attention de : *' + dest.nom + '*',
+    obs.length + ' observation' + (obs.length > 1 ? 's' : '') + ' — envoyé par ' + (S.user.nom || S.user.email), ''];
+  obs.forEach((o, k) => {
+    L.push('*' + (k + 1) + '. ' + (o.ouvrage || '') + (o.niveau ? ' · ' + o.niveau : '') + '* — ' + (o.date || '') + (o.heure ? ' ' + o.heure : '') +
+      (o.priorite === 'Urgente' ? ' — ⚠️ URGENT' : '') + (o.statut && o.statut !== 'Ouvert' ? ' — ' + o.statut : ''));
+    if (o.localisation) L.push('📍 ' + o.localisation);
+    L.push('📝 ' + (o.observation || '(voir message vocal)'));
+    if (o.action) L.push('➡️ À faire : ' + o.action);
+    (o.photos || []).forEach((u, i) => L.push('📷 Photo ' + (i + 1) + ' : ' + u));
+    (o.audioObs || []).concat(o.audioAct || []).forEach((u, i) => L.push('🎤 Message vocal ' + (i + 1) + ' : ' + u));
+    L.push('');
+  });
+  return L.join('\n').trim();
+}
+const ouvrirWhatsApp = (tel, texte) => window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texte), '_blank');
+const idDrive = url => { const m = String(url).match(/\/d\/([\w-]+)/) || String(url).match(/[?&]id=([\w-]+)/); return m ? m[1] : String(url); };
+// Photos et messages vocaux récupérés depuis le Drive (par le serveur), en fichiers à joindre
+async function fichiersWhatsApp(obs, progres) {
+  const ref = [];
+  obs.forEach((o, k) => {
+    (o.photos || []).forEach((u, i) => ref.push({ id: idDrive(u), nom: 'obs' + (k + 1) + '_photo' + (i + 1) + '.jpg' }));
+    (o.audioObs || []).concat(o.audioAct || []).forEach((u, i) => ref.push({ id: idDrive(u), nom: 'obs' + (k + 1) + '_vocal' + (i + 1) }));
+  });
+  const files = [];
+  for (let d = 0; d < ref.length; d += 6) {
+    progres && progres('Préparation des fichiers… ' + Math.min(d + 6, ref.length) + ' / ' + ref.length);
+    const lot = ref.slice(d, d + 6);
+    const r = await api('images', { ids: lot.map(x => x.id) });
+    lot.forEach(x => {
+      const url = (r.images || {})[x.id]; if (!url) return;
+      const mime = url.slice(5, url.indexOf(';'));
+      const bin = atob(url.slice(url.indexOf(',') + 1)), u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const ext = /mp4|aac|m4a/.test(mime) ? '.m4a' : /ogg/.test(mime) ? '.ogg' : /mpeg/.test(mime) ? '.mp3' : /webm/.test(mime) ? '.webm' : '';
+      files.push(new File([u8], x.nom + (x.nom.indexOf('.') < 0 ? ext : ''), { type: mime }));
+    });
+  }
+  return files;
+}
+// Envoi à un intervenant : texte avec liens (conversation déjà ouverte), ou partage avec les fichiers joints
+async function envoyerWhatsApp(dest) {
+  const texte = texteWhatsApp(dest, dest.obs);
+  const nbF = dest.obs.reduce((s, o) => s + (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length, 0);
+  const partage = !!(navigator.canShare && navigator.share);
+  const boutons = [{ k: 'lien', l: '💬 Message à ' + dest.nom + ' (texte + liens)', cls: 'primary' }];
+  if (partage && nbF) boutons.push({ k: 'fichiers', l: '📎 Avec les photos et sons joints (' + nbF + ')' });
+  boutons.push({ k: null, l: 'Annuler' });
+  const k = await choix('Envoyer sur WhatsApp', dest.obs.length + ' observation' + (dest.obs.length > 1 ? 's' : '') + ' concernant ' + dest.nom +
+    ' (+' + dest.tel + ').\n\n' +
+    '« Texte + liens » ouvre directement la conversation avec ' + dest.nom + ' ; les photos et sons s\'ouvrent par leurs liens.' +
+    (partage && nbF ? '\n\n« Avec les photos et sons joints » envoie les fichiers eux-mêmes ; il faut alors choisir ' + dest.nom + ' dans WhatsApp.' : ''), boutons);
+  if (k === 'lien') return ouvrirWhatsApp(dest.tel, texte);
+  if (k !== 'fichiers') return;
+  if (!navigator.onLine) return toast('Pas de réseau : les fichiers ne peuvent pas être récupérés', 4000);
+  try {
+    const files = await fichiersWhatsApp(dest.obs, t => toast(t, 2500));
+    try { await navigator.clipboard.writeText(texte); } catch (e) { }
+    const donnees = { files, text: texte, title: 'Observations — ' + dest.nom };
+    if (!files.length || !navigator.canShare(donnees)) {
+      if (files.length && navigator.canShare({ files })) { await navigator.share({ files }); toast('Texte copié : collez-le dans la conversation', 5000); return; }
+      toast('Ce téléphone ne permet pas de joindre ces fichiers : envoi du texte avec liens', 4500);
+      return ouvrirWhatsApp(dest.tel, texte);
+    }
+    await navigator.share(donnees);
+    toast('Si le texte n\'apparaît pas dans WhatsApp, il est copié : collez-le', 5000);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    toast('Partage impossible : ' + e.message, 4500);
+  }
+}
+// Rangée de boutons « 📲 NOM » pour les intervenants joignables
+function barreWhatsApp(obs, titre) {
+  const ds = destinatairesWhatsApp(obs);
+  if (!ds.length) return null;
+  return el('div', { class: 'wa-barre' }, el('div', { class: 'muted small' }, titre),
+    el('div', { class: 'row wrap' }, ...ds.map(d => el('button', { type: 'button', class: 'btn small wa', onclick: () => envoyerWhatsApp(d) },
+      '📲 ' + d.nom + (obs.length > 1 ? ' (' + d.obs.length + ')' : '')))));
+}
+
 function rendreAdmin() {
   const lu = $('adm-users'); lu.innerHTML = '';
   const nbEmail = {}; (S.ref.utilisateurs || []).forEach(u => { nbEmail[u.email] = (nbEmail[u.email] || 0) + 1; });
@@ -1622,7 +1735,8 @@ function rendreAdmin() {
   if (!(S.ref.utilisateurs || []).length) lu.append(el('p', { class: 'muted small' }, 'Appuyez sur « Recharger les listes ».'));
   const le = $('adm-ents'); le.innerHTML = '';
   (S.ref.intervenants || []).forEach(i => le.append(el('div', { class: 'ar', onclick: () => formIntervenant(i, false) },
-    el('div', {}, el('div', { class: 't' }, i.nom), el('div', { class: 'd' }, i.type), el('div', { class: 'd' }, resumeOuvrages(i.ouvrages))))));
+    el('div', {}, el('div', { class: 't' }, i.nom, i.telephone ? el('span', { class: 'muted small' }, '  📞 ' + i.telephone) : null),
+      el('div', { class: 'd' }, i.type), el('div', { class: 'd' }, resumeOuvrages(i.ouvrages))))));
 }
 $('btn-add-user').addEventListener('click', () => formUtilisateur(null));
 $('btn-add-ent').addEventListener('click', () => formIntervenant(null, false));
@@ -1701,6 +1815,12 @@ function formIntervenant(i, depuisChantier) {
     .sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
   const combo = comboType(types, i ? i.type : '');
   const type = combo;
+  // Téléphone (facultatif) : pour envoyer les observations sur WhatsApp
+  const tel = el('input', { type: 'tel', value: i ? (i.telephone || '') : '', placeholder: 'Ex. 06 12 34 56 78', autocomplete: 'off', inputmode: 'tel' });
+  nom.addEventListener('change', () => {               // même intervenant déjà connu avec un numéro : repris
+    if (tel.value.trim()) return;
+    const t = telephoneDe(nom.value); if (t) tel.value = t;
+  });
   const coches = {};
   const sel = new Set(i ? i.ouvrages : (depuisChantier && s ? [s.ouvrage] : []));
   const boite = el('div', {});
@@ -1722,9 +1842,10 @@ function formIntervenant(i, depuisChantier) {
   const ok = el('button', { class: 'btn primary', onclick: async () => {
     if (!nom.value.trim()) return toast("Indiquez le nom de l'intervenant");
     if (!type.value.trim()) return toast("Indiquez le type d'intervention");
+    if (tel.value.trim() && !numeroWhatsApp(tel.value)) return toast('Numéro de téléphone incomplet (ex. 06 12 34 56 78 ou +212 6 12 34 56 78)', 4500);
     ok.disabled = true;
     try {
-      const x = { nom: nom.value, type: type.value, ouvrages: ouvragesCoches() };
+      const x = { nom: nom.value, type: type.value, ouvrages: ouvragesCoches(), telephone: tel.value.trim() };
       const r = i ? await api('admin_interv', { interv: Object.assign(x, { row: i.row, nomOriginal: i.nom, typeOriginal: i.type }) })
                   : await api(S.user.role === 'Admin' && !depuisChantier ? 'admin_interv' : 'add_interv', { interv: x });
       S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
@@ -1752,6 +1873,7 @@ function formIntervenant(i, depuisChantier) {
   ouvrirModal(el('h3', {}, i ? "Modifier l'intervenant" : 'Nouvel intervenant'),
     el('label', {}, 'Nom', nom), dlNoms,
     el('label', {}, "Type d'intervention", combo.champ), combo.liste,
+    el('label', {}, 'Téléphone WhatsApp ', el('span', { class: 'muted' }, '(facultatif)'), tel),
     el('div', { class: 'grp' }, 'Ouvrages concernés'), boite,
     el('p', { class: 'muted small' }, "Un même intervenant peut avoir plusieurs lignes, une par type d'intervention (ex. TIGRE : gros œuvre, piscines privées)."),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, 'Annuler'), sup, ok));

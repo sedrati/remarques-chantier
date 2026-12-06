@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v52';
+const VERSION_CODE = 'v54';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -49,7 +49,7 @@ const S = {
 };
 function nouveauBrouillon() { return { photos: [], obsAudio: [], actAudio: [], priorite: 'Normale' }; }
 function lire(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
-function ecrire(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+function ecrire(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (k === 'rc_session') { try { majBoutonSaisie(); } catch (e) { } } }
 
 /* ------------------------------------------------------------------ */
 /* File d'attente hors ligne (IndexedDB)                              */
@@ -242,7 +242,21 @@ async function api(action, data) {
 /* ------------------------------------------------------------------ */
 /* Navigation                                                          */
 /* ------------------------------------------------------------------ */
+// Bouton « Saisie » de la barre du bas : affiche l'inspection en cours (ouvrage · niveau),
+// et disparaît quand aucune inspection n'est ouverte (il ferait la même chose qu'Accueil)
+function majBoutonSaisie() {
+  const b = document.querySelector('#nav button[data-v="v-saisie"]');
+  if (!b) return;
+  const s = S.session, o = s && s.ouvrage ? ouvrage(s.ouvrage) : null;
+  b.hidden = !(S.user && o);
+  if (!o) return;
+  const lib = o.libelle + (s.niveau ? ' · ' + s.niveau : '');
+  // Abréviations pour tenir dans la barre : Bloc → BLC, Étage → etg
+  b.querySelector('span').textContent = lib.replace(/\bBloc\b/gi, 'BLC').replace(/[ÉE]tage/gi, 'etg');
+  b.title = 'Reprendre l\'inspection en cours : ' + lib;
+}
 function afficher(v) {
+  majBoutonSaisie();
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on',
     b.dataset.v === v || (v === 'v-zone' && b.id === 'btn-home')));
@@ -1905,6 +1919,7 @@ $('btn-vider-cache').addEventListener('click', async () => {
   // Numéro de version (sans la date) à la suite du titre : « Suivi chantier v17 »
   const nv = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (nv) document.querySelector('#topbar .title').replaceChildren('Suivi chantier ' + nv, el('span', { id: 'compteur' }));
+  majBoutonSaisie();
   S.nbObs = lire('rc_nbobs', null);          // dernier nombre connu : affiché tout de suite, même hors ligne
   majReseau();
   // Le nombre est rafraîchi toutes les 2 minutes (observations des autres utilisateurs)

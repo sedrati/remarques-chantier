@@ -194,7 +194,21 @@ textarea[dir=auto],input[dir=auto]{unicode-bidi:plaintext}
 /* Envoi WhatsApp */
 .wa-barre{margin:8px 0 10px;padding:8px 10px;border:1px solid #cdeccf;background:#f3fbf4;border-radius:10px}
 .wa-barre .row{gap:6px;margin-top:6px}
-.btn.wa{border-color:#25d366;color:#128c4a;background:#fff}
 .choix-btns .btn{white-space:normal}
 
 #btn-save.fait{background:#e8f5e9;color:var(--ok);border-color:var(--ok);opacity:1}
+
+/* Bouton d'envoi WhatsApp : pastille verte + nom, le plus compact possible */
+button.wa{display:inline-flex;align-items:center;gap:4px;padding:3px 9px 3px 4px;border:1px solid #25D366;border-radius:999px;background:#fff;color:#0f6b3a;font:inherit;font-size:13px;font-weight:600;line-height:1.2;cursor:pointer}
+button.wa svg{flex:none}
+button.wa:active{background:#e7f9ee}
+.wa-barre{padding:6px 8px}
+/* Flèche Retour (en haut à gauche) */
+#topbar .gauche{display:flex;align-items:center;gap:2px;min-width:0}
+#btn-retour{flex:none;display:flex;align-items:center;justify-content:center;width:34px;height:34px;margin-left:-6px;border:0;border-radius:50%;background:transparent;color:#fff;cursor:pointer}
+#btn-retour:active{background:rgba(255,255,255,.18)}
+#btn-retour[hidden]{display:none}
+/* La barre du haut (avec la flèche Retour) reste accessible au-dessus des fenêtres */
+#topbar{z-index:22}
+.modal-box{max-height:calc(100vh - 64px - env(safe-area-inset-top))}
+.wa-barre{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:transparent;border:0;padding:4px 0;margin:6px 0}

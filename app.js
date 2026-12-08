@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v58';
+const VERSION_CODE = 'v59';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -255,7 +255,12 @@ function majBoutonSaisie() {
   b.querySelector('span').textContent = lib.replace(/\bBloc\b/gi, 'BLC').replace(/[ÉE]tage/gi, 'etg');
   b.title = 'Reprendre l\'inspection en cours : ' + lib;
 }
-function afficher(v) {
+// Historique des écrans, pour la flèche ← « Retour » en haut à gauche
+S.pile = [];
+function afficher(v, retour) {
+  const cur = (document.querySelector('.view.on') || {}).id;
+  if (!retour && cur && cur !== v) { S.pile.push(cur); if (S.pile.length > 30) S.pile.shift(); }
+  if (v === 'v-zone' && !S.session) S.pile = [];   // accueil sans inspection : point de départ, rien avant
   majBoutonSaisie();
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === v));
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on',
@@ -264,7 +269,27 @@ function afficher(v) {
   if (v === 'v-rapport') initRapportListes();
   if (v === 'v-reglages') majInfoCache();
   window.scrollTo(0, 0);
+  majRetour();
 }
+function majRetour() {
+  const b = $('btn-retour'); if (!b) return;
+  const listeRes = $('v-liste').classList.contains('on') && !$('l-resultats').hidden;
+  b.hidden = !S.user || (!S.pile.length && !listeRes && $('modal').hidden);
+}
+// ← Retour : ferme la fenêtre ouverte, sinon revient à l'étape ou à l'écran précédent
+$('btn-retour').addEventListener('click', async () => {
+  if (!$('modal').hidden) {
+    if (S.gardeModal && !(await S.gardeModal())) return;
+    fermerModal(); majRetour(); return;
+  }
+  if ($('v-liste').classList.contains('on') && !$('l-resultats').hidden) { etapeFiltres(); majRetour(); return; }  // liste → ses filtres
+  let prev = S.pile.pop();
+  while (prev && prev === (document.querySelector('.view.on') || {}).id) prev = S.pile.pop();
+  if (!prev) { majRetour(); return; }
+  if ($('v-saisie').classList.contains('on') && !(await quitterSaisie())) { S.pile.push(prev); return; }
+  if (prev === 'v-saisie' && !S.session) prev = 'v-zone';
+  afficher(prev, true);
+});
 document.querySelectorAll('#nav button[data-v]').forEach(b => b.addEventListener('click', async () => {
   if (!S.user) return afficher('v-reglages');
   let v = b.dataset.v;
@@ -1163,7 +1188,7 @@ function resumeFiltres() {
 }
 $('btn-lafficher').addEventListener('click', () => {
   if (LF.du && LF.au && LF.au < LF.du) { const t = LF.du; LF.du = LF.au; LF.au = t; memoLF(); }
-  $('l-filtres').hidden = true; $('l-resultats').hidden = false; $('l-q').value = '';
+  $('l-filtres').hidden = true; $('l-resultats').hidden = false; $('l-q').value = ''; majRetour();
   $('l-resume').textContent = resumeFiltres();
   window.scrollTo(0, 0); rendreListe(true);
 });
@@ -1242,7 +1267,7 @@ function afficherListe() {
   const q = norm($('l-q').value);
   const obs = (S.liste.obs || []).filter(passeFiltres).filter(o => !q || norm([o.observation, o.action, o.ouvrage, o.niveau, o.localisation, o.inspecteur, (o.intervenants || []).join(' ')].join(' ')).indexOf(q) >= 0);
   $('l-nb').textContent = obs.length ? obs.length + ' observation' + (obs.length > 1 ? 's' : '') : '';
-  $('l-wa').replaceChildren(...[obs.length ? barreWhatsApp(obs, 'Envoyer sur WhatsApp les observations affichées qui concernent :') : null].filter(Boolean));
+  $('l-wa').replaceChildren(...[obs.length ? barreWhatsApp(obs, 'Envoyer les observations affichées à :') : null].filter(Boolean));
   if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation avec ces filtres.')); return; }
   obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
     o.miniIds && o.miniIds[0] ? el('img', { class: 'vign zoomable', src: vignette(o.miniIds[0], VIGN), alt: '', loading: 'lazy',
@@ -1472,7 +1497,7 @@ function formObservation(o) {
     ...contenu,
     audios.length ? el('div', { class: 'grp' }, 'Enregistrements vocaux') : null,
     ...audios.map((u, i) => el('a', { href: u, target: '_blank', class: 'btn small', style: 'margin:2px 6px 2px 0;display:inline-block' }, '▶ Écouter ' + (i + 1))),
-    barreWhatsApp([o], 'Envoyer cette observation sur WhatsApp à :'),
+    barreWhatsApp([o], 'Envoyer à :'),
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: async () => {
       if (await garde()) fermerModal();
     } }, '← Retour'), creer, sup, ok));
@@ -1603,10 +1628,12 @@ function choix(titre, texte, boutons) {
 }
 function ouvrirModal(...contenu) {
   S.gardeModal = null;
+  setTimeout(majRetour, 0);
   const box = $('modal-box'); box.innerHTML = ''; box.append(...contenu.filter(Boolean));
   $('modal').hidden = false;
 }
 function fermerModal() {
+  setTimeout(majRetour, 0);
   if (Rec.actif && String(Rec.actif.champ).indexOf('fiche-') === 0) annulerEnregistrement();
   $('modal').hidden = true; $('modal-box').innerHTML = ''; S.gardeModal = null;
 }
@@ -1730,12 +1757,19 @@ async function envoyerWhatsApp(dest) {
   }
 }
 // Rangée de boutons « 📲 NOM » pour les intervenants joignables
+// Pastille verte « message » (bulle avec flèche d'envoi) des boutons d'envoi WhatsApp
+const ICONE_WA = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#25D366" d="M12 1.5C6.2 1.5 1.5 6 1.5 11.6c0 2 .6 3.9 1.7 5.5L2 22.5l5.6-1.5c1.3.6 2.8 1 4.4 1 5.8 0 10.5-4.5 10.5-10.1S17.8 1.5 12 1.5z"/>' +
+  '<path fill="#fff" d="M7 11.2l9.6-4.1c.5-.2.9.2.7.7l-4.1 9.6c-.2.5-.9.5-1.1 0l-1.3-3.4-3.4-1.3c-.5-.2-.5-.9 0-1.1z"/></svg>';
 function barreWhatsApp(obs, titre) {
   const ds = destinatairesWhatsApp(obs);
   if (!ds.length) return null;
-  return el('div', { class: 'wa-barre' }, el('div', { class: 'muted small' }, titre),
-    el('div', { class: 'row wrap' }, ...ds.map(d => el('button', { type: 'button', class: 'btn small wa', onclick: () => envoyerWhatsApp(d) },
-      '📲 ' + d.nom + (obs.length > 1 ? ' (' + d.obs.length + ')' : '')))));
+  return el('div', { class: 'wa-barre' }, el('span', { class: 'muted small' }, titre),
+    ...ds.map(d => {
+      const b = el('button', { type: 'button', class: 'wa', title: 'Envoyer sur WhatsApp à ' + d.nom, onclick: () => envoyerWhatsApp(d) });
+      b.innerHTML = ICONE_WA;
+      b.append(el('span', {}, d.nom + (obs.length > 1 ? ' (' + d.obs.length + ')' : '')));
+      return b;
+    }));
 }
 
 function rendreAdmin() {
@@ -1972,6 +2006,7 @@ function marquerModifiee() { if (!S.modifiee) { S.modifiee = true; majBoutonEnre
 $('btn-home').addEventListener('click', async () => {
   if (!S.user) return afficher('v-reglages');
   if (!(await quitterSaisie())) return;
+  S.pile = [];
   viderSaisie();
   fermerModal();
   S.session = null; ecrire('rc_session', null);

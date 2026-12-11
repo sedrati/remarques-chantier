@@ -212,3 +212,5 @@ button.wa:active{background:#e7f9ee}
 #topbar{z-index:22}
 .modal-box{max-height:calc(100vh - 64px - env(safe-area-inset-top))}
 .wa-barre{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:transparent;border:0;padding:4px 0;margin:6px 0}
+.wa-groupe{display:inline-flex;align-items:center;gap:2px}
+.wa-pj{border:1px solid #25D366;background:#fff;border-radius:999px;width:28px;height:26px;padding:0;font-size:13px;cursor:pointer}

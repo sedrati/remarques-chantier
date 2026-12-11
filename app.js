@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v61';
+const VERSION_CODE = 'v63';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -1698,11 +1698,9 @@ function destinatairesWhatsApp(obs) {
   return Object.values(m).sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
 }
 function texteWhatsApp(dest, obs) {
-  const L = ['*' + (CFG.NOM_CHANTIER || 'Chantier') + ' — Remarques de coordination*',
-    'À l\'attention de : *' + dest.nom + '*',
-    obs.length + ' observation' + (obs.length > 1 ? 's' : '') + ' — envoyé par ' + (S.user.nom || S.user.email), ''];
+  const L = [];                                         // pas d'en-tête : directement les observations
   obs.forEach((o, k) => {
-    L.push('*' + (k + 1) + '. ' + (o.ouvrage || '') + (o.niveau ? ' · ' + o.niveau : '') + '* — ' + (o.date || '') + (o.heure ? ' ' + o.heure : '') +
+    L.push('*' + (obs.length > 1 ? (k + 1) + '. ' : '') + (o.ouvrage || '') + (o.niveau ? ' · ' + o.niveau : '') + '* — ' + (o.date || '') + (o.heure ? ' ' + o.heure : '') +
       (o.priorite === 'Urgente' ? ' — ⚠️ URGENT' : '') + (o.statut && o.statut !== 'Ouvert' ? ' — ' + o.statut : ''));
     if (o.localisation) L.push('📍 ' + o.localisation);
     L.push('📝 ' + (o.observation || '(voir message vocal)'));
@@ -1749,16 +1747,20 @@ async function proposerWhatsApp(rec, quand) {
     _fichiers: () => fichiersLocaux(rec), _id: rec.id
   };
   while (restants.length) {
-    const k = await choix('Envoyer sur WhatsApp ?', 'Observation enregistrée.\nL\'envoyer maintenant à l\'intervenant concerné :',
-      restants.map(d => ({ k: d.nom, l: '💬 ' + d.nom, cls: 'primary' })).concat([{ k: null, l: restants.length > 1 ? 'Terminé' : 'Plus tard' }]));
-    const d = restants.find(x => x.nom === k);
+    const pj = partagePossible() && o._nbFichiers > 0;
+    const k = await choix('Envoyer sur WhatsApp ?', 'Observation enregistrée.\nL\'envoyer maintenant à l\'intervenant concerné :' +
+      (pj ? '\n\n💬 : message avec liens, conversation ouverte directement.\n📎 : avec les photos et sons joints.' : ''),
+      restants.flatMap(d => [{ k: 'm:' + d.nom, l: '💬 ' + d.nom, cls: 'primary' }].concat(pj ? [{ k: 'f:' + d.nom, l: '📎 ' + d.nom + ' — photos et sons joints' }] : []))
+        .concat([{ k: null, l: restants.length > 1 ? 'Terminé' : 'Plus tard' }]));
+    const d = k ? restants.find(x => x.nom === k.slice(2)) : null;
     if (!d) return;
     // liens Drive (si l'observation est déjà arrivée sur le serveur)
     const r = S.envois[rec.id] || (navigator.onLine ? (toast('Envoi de l\'observation au serveur…', 3000), await attendreEnvoi(rec.id, 25000)) : null);
     if (r && r.photos) { o.photos = r.photos; o.audioObs = r.audioObs || []; o.audioAct = r.audioAct || []; }
     if (r && r.observation && !o.observation) o.observation = r.observation;
     o._sansLiens = !(r && r.photos) && o._nbFichiers > 0;
-    await envoyerWhatsApp({ nom: d.nom, tel: d.tel, obs: [o] });
+    const dest = { nom: d.nom, tel: d.tel, obs: [o] };
+    if (k[0] === 'f') await envoyerFichiersWhatsApp(dest); else envoyerWhatsApp(dest);
     restants = restants.filter(x => x !== d);
   }
 }
@@ -1787,21 +1789,14 @@ async function fichiersWhatsApp(obs, progres) {
   return files;
 }
 // Envoi à un intervenant : texte avec liens (conversation déjà ouverte), ou partage avec les fichiers joints
-async function envoyerWhatsApp(dest) {
+// Nombre de photos et sons d'un envoi
+const nbFichiersWA = dest => dest.obs.reduce((s, o) => s + (o._fichiers ? o._nbFichiers : (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length), 0);
+const partagePossible = () => !!(navigator.canShare && navigator.share);
+// 💬 Un seul appui : la conversation s'ouvre avec le message rédigé (texte + liens), il reste à toucher Envoyer
+function envoyerWhatsApp(dest) { ouvrirWhatsApp(dest.tel, texteWhatsApp(dest, dest.obs)); }
+// 📎 Photos et sons joints : partage du téléphone (le destinataire se choisit dans WhatsApp)
+async function envoyerFichiersWhatsApp(dest) {
   const texte = texteWhatsApp(dest, dest.obs);
-  const nbF = dest.obs.reduce((s, o) => s + (o._fichiers ? o._nbFichiers : (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length), 0);
-  const partage = !!(navigator.canShare && navigator.share);
-  const liens = dest.obs.some(o => (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length);
-  const boutons = [{ k: 'lien', l: '💬 Message à ' + dest.nom + (liens ? ' (texte + liens)' : ' (texte)'), cls: 'primary' }];
-  if (partage && nbF) boutons.push({ k: 'fichiers', l: '📎 Avec les photos et sons joints (' + nbF + ')' });
-  boutons.push({ k: null, l: 'Annuler' });
-  const k = await choix('Envoyer sur WhatsApp', dest.obs.length + ' observation' + (dest.obs.length > 1 ? 's' : '') + ' concernant ' + dest.nom +
-    ' (+' + dest.tel + ').\n\n' +
-    (liens ? '« Texte + liens » ouvre directement la conversation avec ' + dest.nom + ' ; les photos et sons s\'ouvrent par leurs liens.'
-      : '« Message » ouvre directement la conversation avec ' + dest.nom + '.') +
-    (partage && nbF ? '\n\n« Avec les photos et sons joints » envoie les fichiers eux-mêmes ; il faut alors choisir ' + dest.nom + ' dans WhatsApp.' : ''), boutons);
-  if (k === 'lien') return ouvrirWhatsApp(dest.tel, texte);
-  if (k !== 'fichiers') return;
   if (!navigator.onLine && !dest.obs.every(o => o._fichiers)) return toast('Pas de réseau : les fichiers ne peuvent pas être récupérés', 4000);
   try {
     const files = await fichiersWhatsApp(dest.obs, t => toast(t, 2500));
@@ -1810,10 +1805,10 @@ async function envoyerWhatsApp(dest) {
     if (!files.length || !navigator.canShare(donnees)) {
       if (files.length && navigator.canShare({ files })) { await navigator.share({ files }); toast('Texte copié : collez-le dans la conversation', 5000); return; }
       toast('Ce téléphone ne permet pas de joindre ces fichiers : envoi du texte avec liens', 4500);
-      return ouvrirWhatsApp(dest.tel, texte);
+      return envoyerWhatsApp(dest);
     }
+    toast('Choisissez ' + dest.nom + ' dans WhatsApp', 3500);
     await navigator.share(donnees);
-    toast('Si le texte n\'apparaît pas dans WhatsApp, il est copié : collez-le', 5000);
   } catch (e) {
     if (e && e.name === 'AbortError') return;
     toast('Partage impossible : ' + e.message, 4500);
@@ -1828,10 +1823,12 @@ function barreWhatsApp(obs, titre) {
   if (!ds.length) return null;
   return el('div', { class: 'wa-barre' }, el('span', { class: 'muted small' }, titre),
     ...ds.map(d => {
-      const b = el('button', { type: 'button', class: 'wa', title: 'Envoyer sur WhatsApp à ' + d.nom, onclick: () => envoyerWhatsApp(d) });
+      const b = el('button', { type: 'button', class: 'wa', title: 'Envoyer sur WhatsApp à ' + d.nom + ' (texte + liens)', onclick: () => envoyerWhatsApp(d) });
       b.innerHTML = ICONE_WA;
       b.append(el('span', {}, d.nom + (obs.length > 1 ? ' (' + d.obs.length + ')' : '')));
-      return b;
+      if (!partagePossible() || !nbFichiersWA(d)) return b;
+      const j = el('button', { type: 'button', class: 'wa-pj', title: 'Envoyer à ' + d.nom + ' avec les photos et sons joints', onclick: () => envoyerFichiersWhatsApp(d) }, '📎');
+      return el('span', { class: 'wa-groupe' }, b, j);
     }));
 }
 

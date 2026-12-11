@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v59';
+const VERSION_CODE = 'v61';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -235,6 +235,11 @@ async function api(action, data) {
   });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error || 'Erreur serveur');
+  // Intervenants de chaque observation reçue : ordre alphabétique (liste, fiche, rapport, WhatsApp)
+  if (Array.isArray(j.observations)) j.observations.forEach(o => {
+    if (Array.isArray(o.intervenants)) o.intervenants.sort((x, y) => triInterv(parseInterv(x), parseInterv(y)));
+    if (Array.isArray(o.noms)) o.noms.sort((x, y) => String(x).localeCompare(String(y), 'fr', { sensitivity: 'base', numeric: true }));
+  });
   if (typeof j.nbObs === 'number') { S.nbObs = j.nbObs; ecrire('rc_nbobs', j.nbObs); if (action !== 'save') majReseau(); }
   return j;
 }
@@ -372,6 +377,7 @@ async function chargerReferentiel(bavard) {
   try {
     const r = await api('config');
     S.ref = { ouvrages: r.ouvrages || [], intervenants: r.intervenants || [], utilisateurs: r.utilisateurs || [] };
+    trierRef();
     ecrire('rc_ref', S.ref);
     if (r.utilisateur) { S.user.nom = r.utilisateur.nom; S.user.role = r.utilisateur.role; ecrire('rc_user', S.user); }
     majListes();
@@ -396,9 +402,12 @@ function groupesOuvrages() {
   return g;
 }
 // Intervenants affectés à un ouvrage (le maître d'ouvrage en dernier)
+// Ordre alphabétique partout (nom, puis type d'activité)
+const triInterv = (a, b) => String(a.nom || '').localeCompare(String(b.nom || ''), 'fr', { sensitivity: 'base', numeric: true }) ||
+  String(a.type || '').localeCompare(String(b.type || ''), 'fr', { sensitivity: 'base' });
+function trierRef() { if (S.ref && Array.isArray(S.ref.intervenants)) S.ref.intervenants.sort(triInterv); }
 function intervenantsDe(code) {
-  return (S.ref.intervenants || []).filter(i => i.ouvrages.indexOf(code) >= 0)
-    .sort((a, b) => estMO(a) - estMO(b));
+  return (S.ref.intervenants || []).filter(i => i.ouvrages.indexOf(code) >= 0).sort(triInterv);
 }
 function intervenantParCle(k) { return (S.ref.intervenants || []).find(i => cleInt(i) === k) || (S.session && (S.session.extras || []).find(i => cleInt(i) === k)); }
 function nomsIntervenants() { return Array.from(new Set((S.ref.intervenants || []).map(i => i.nom))).sort(); }
@@ -464,7 +473,7 @@ function rendreSaisie() {
 }
 function rendreIntervenants() {
   const s = S.session, box = $('c-interv'); box.innerHTML = '';
-  const liste = intervenantsDe(s.ouvrage).concat((s.extras || []).filter(x => !intervenantsDe(s.ouvrage).some(i => cleInt(i) === cleInt(x))));
+  const liste = intervenantsDe(s.ouvrage).concat((s.extras || []).filter(x => !intervenantsDe(s.ouvrage).some(i => cleInt(i) === cleInt(x)))).sort(triInterv);
   if (!liste.length) box.append(el('div', { class: 'muted small' }, 'Aucun intervenant affecté à cet ouvrage : utilisez « Autres intervenants ».'));
   liste.forEach(i => {
     const k = cleInt(i), on = s.selection.indexOf(k) >= 0;
@@ -483,7 +492,7 @@ function rendreIntervenants() {
 $('btn-autres').addEventListener('click', () => {
   const s = S.session; if (!s) return;
   const deja = new Set(intervenantsDe(s.ouvrage).map(cleInt));
-  const autres = (S.ref.intervenants || []).filter(i => !deja.has(cleInt(i)));
+  const autres = (S.ref.intervenants || []).filter(i => !deja.has(cleInt(i))).sort(triInterv);
   const rech = el('input', { type: 'text', class: 'search', placeholder: 'Rechercher un nom ou un type…' });
   const zone = el('div', { class: 'modal-list ilist' });
   const rendre = () => {
@@ -827,7 +836,7 @@ async function enregistrerSaisie() {
     const o = ouvrage(s.ouvrage);
     const obs = $('obs').value.trim(), act = $('act').value.trim();
     if (!obs && !d.photos.length && !d.obsAudio.length) return toast('Ajoutez au moins une photo, un texte ou un enregistrement vocal');
-    const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type }));
+    const intervenants = s.selection.map(intervenantParCle).filter(Boolean).map(i => ({ nom: i.nom, type: i.type })).sort(triInterv);
     if (!intervenants.length) { $('c-interv').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Sélectionnez au moins un intervenant concerné'); }
     btn.disabled = true; btn.textContent = 'Enregistrement…'; btn.dataset.occupe = '1';
     const maintenant = new Date();
@@ -851,6 +860,7 @@ async function enregistrerSaisie() {
       if (!navigator.onLine) throw new Error("stockage sur l'appareil refusé (" + e.message + ") et pas de réseau");
       await transcrireEnAttente(rec, true);
       const r = await api('save', { obs: versEnvoi(rec) });
+      S.envois[rec.id] = r;
       mettreEnCachePhotos(r, rec);
     }
 
@@ -872,6 +882,7 @@ async function enregistrerSaisie() {
     toast('Observation enregistrée — ' + frDateHeure(maintenant));
     S.dejaEnregistree = true; S.modifiee = false;
     if (local) synchroniser(); else majReseau();
+    proposerWhatsApp(rec, maintenant);          // fenêtre d'envoi aux intervenants concernés (sans bloquer)
     return true;
   } catch (e) {
     toast("L'observation n'a pas pu être enregistrée : " + (e && e.message ? e.message : e) + '. Votre saisie est conservée, réessayez.', 7000);
@@ -991,6 +1002,7 @@ async function synchroniser(bavard) {
     for (const it of items) {
       if (!(await transcrireEnAttente(it))) continue;    // transcription refusée : l'observation attend le prochain envoi
       const r = await api('save', { obs: await versEnvoiAsync(it) });
+      S.envois[it.id] = r;                 // liens Drive des photos et sons (pour l'envoi WhatsApp juste après la saisie)
       mettreEnCachePhotos(r, it);         // les miniatures de ses propres photos vont directement dans le cache
       await Q.del(it.id);
       const hist = lire('rc_hist', []);
@@ -1336,6 +1348,7 @@ function formObservation(o) {
     const sel = new Set(actuels.map(cleInt));
     const dispo = intervenantsDe(o.codeOuvrage).slice();
     actuels.forEach(a => { if (!dispo.some(d => cleInt(d) === cleInt(a))) dispo.push(a); });
+    dispo.sort(triInterv);
     const ib = el('div', { class: 'ilist' });
     const rendreInt = () => { ib.innerHTML = ''; dispo.forEach(i => { const k = cleInt(i); ib.append(el('button', { type: 'button', class: 'ichip' + (sel.has(k) ? ' on' : ''),
       onclick: () => { sel.has(k) ? sel.delete(k) : sel.add(k); m.intervenants = dispo.filter(d => sel.has(cleInt(d))).map(d => ({ nom: d.nom, type: d.type })); rendreInt(); } },
@@ -1696,14 +1709,62 @@ function texteWhatsApp(dest, obs) {
     if (o.action) L.push('➡️ À faire : ' + o.action);
     (o.photos || []).forEach((u, i) => L.push('📷 Photo ' + (i + 1) + ' : ' + u));
     (o.audioObs || []).concat(o.audioAct || []).forEach((u, i) => L.push('🎤 Message vocal ' + (i + 1) + ' : ' + u));
+    if (o._sansLiens) L.push('📎 ' + o._nbFichiers + ' photo(s) / message(s) vocal(aux) : envoyés à part');
     L.push('');
   });
   return L.join('\n').trim();
 }
 const ouvrirWhatsApp = (tel, texte) => window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texte), '_blank');
 const idDrive = url => { const m = String(url).match(/\/d\/([\w-]+)/) || String(url).match(/[?&]id=([\w-]+)/); return m ? m[1] : String(url); };
+S.envois = {};
+// Fichiers d'une observation tout juste saisie, pris sur l'appareil (pas besoin du réseau)
+function fichiersLocaux(rec) {
+  const f = (b64, mime, nom) => {
+    const bin = atob(b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new File([u8], nom, { type: mime });
+  };
+  const ext = m => /mp4|aac|m4a/.test(m) ? '.m4a' : /ogg/.test(m) ? '.ogg' : /mpeg/.test(m) ? '.mp3' : /webm/.test(m) ? '.webm' : '';
+  const out = [];
+  (rec.photos || []).forEach((p, i) => out.push(f(p.full, 'image/jpeg', 'photo' + (i + 1) + '.jpg')));
+  (rec.obsAudio || []).concat(rec.actAudio || []).forEach((a, i) => out.push(f(a.data, a.mime || 'audio/mp4', 'vocal' + (i + 1) + ext(a.mime || ''))));
+  return out;
+}
+// Attend (au plus quelques secondes) que l'observation soit arrivée sur le serveur, pour avoir ses liens
+async function attendreEnvoi(id, ms) {
+  const fin = Date.now() + ms;
+  while (!S.envois[id] && Date.now() < fin && navigator.onLine) await new Promise(r => setTimeout(r, 400));
+  return S.envois[id] || null;
+}
+// Juste après l'enregistrement : proposer l'envoi WhatsApp aux intervenants concernés qui ont un numéro
+async function proposerWhatsApp(rec, quand) {
+  let restants = (rec.intervenants || []).map(i => i.nom).filter((n, k, t) => t.indexOf(n) === k)
+    .map(n => ({ nom: n, tel: numeroWhatsApp(telephoneDe(n)) })).filter(d => d.tel);
+  if (!restants.length) return;
+  const o = {
+    ouvrage: rec.ouvrageLib, niveau: rec.niveau, localisation: rec.localisation, priorite: rec.priorite, statut: 'Ouvert',
+    date: quand.toLocaleDateString('fr-FR'), heure: quand.toTimeString().slice(0, 5),
+    observation: rec.observation, action: rec.action, photos: [], audioObs: [], audioAct: [],
+    _nbFichiers: (rec.photos || []).length + (rec.obsAudio || []).length + (rec.actAudio || []).length,
+    _fichiers: () => fichiersLocaux(rec), _id: rec.id
+  };
+  while (restants.length) {
+    const k = await choix('Envoyer sur WhatsApp ?', 'Observation enregistrée.\nL\'envoyer maintenant à l\'intervenant concerné :',
+      restants.map(d => ({ k: d.nom, l: '💬 ' + d.nom, cls: 'primary' })).concat([{ k: null, l: restants.length > 1 ? 'Terminé' : 'Plus tard' }]));
+    const d = restants.find(x => x.nom === k);
+    if (!d) return;
+    // liens Drive (si l'observation est déjà arrivée sur le serveur)
+    const r = S.envois[rec.id] || (navigator.onLine ? (toast('Envoi de l\'observation au serveur…', 3000), await attendreEnvoi(rec.id, 25000)) : null);
+    if (r && r.photos) { o.photos = r.photos; o.audioObs = r.audioObs || []; o.audioAct = r.audioAct || []; }
+    if (r && r.observation && !o.observation) o.observation = r.observation;
+    o._sansLiens = !(r && r.photos) && o._nbFichiers > 0;
+    await envoyerWhatsApp({ nom: d.nom, tel: d.tel, obs: [o] });
+    restants = restants.filter(x => x !== d);
+  }
+}
 // Photos et messages vocaux récupérés depuis le Drive (par le serveur), en fichiers à joindre
 async function fichiersWhatsApp(obs, progres) {
+  if (obs.length === 1 && obs[0]._fichiers) return obs[0]._fichiers();   // observation tout juste saisie : fichiers de l'appareil
   const ref = [];
   obs.forEach((o, k) => {
     (o.photos || []).forEach((u, i) => ref.push({ id: idDrive(u), nom: 'obs' + (k + 1) + '_photo' + (i + 1) + '.jpg' }));
@@ -1728,18 +1789,20 @@ async function fichiersWhatsApp(obs, progres) {
 // Envoi à un intervenant : texte avec liens (conversation déjà ouverte), ou partage avec les fichiers joints
 async function envoyerWhatsApp(dest) {
   const texte = texteWhatsApp(dest, dest.obs);
-  const nbF = dest.obs.reduce((s, o) => s + (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length, 0);
+  const nbF = dest.obs.reduce((s, o) => s + (o._fichiers ? o._nbFichiers : (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length), 0);
   const partage = !!(navigator.canShare && navigator.share);
-  const boutons = [{ k: 'lien', l: '💬 Message à ' + dest.nom + ' (texte + liens)', cls: 'primary' }];
+  const liens = dest.obs.some(o => (o.photos || []).length + (o.audioObs || []).length + (o.audioAct || []).length);
+  const boutons = [{ k: 'lien', l: '💬 Message à ' + dest.nom + (liens ? ' (texte + liens)' : ' (texte)'), cls: 'primary' }];
   if (partage && nbF) boutons.push({ k: 'fichiers', l: '📎 Avec les photos et sons joints (' + nbF + ')' });
   boutons.push({ k: null, l: 'Annuler' });
   const k = await choix('Envoyer sur WhatsApp', dest.obs.length + ' observation' + (dest.obs.length > 1 ? 's' : '') + ' concernant ' + dest.nom +
     ' (+' + dest.tel + ').\n\n' +
-    '« Texte + liens » ouvre directement la conversation avec ' + dest.nom + ' ; les photos et sons s\'ouvrent par leurs liens.' +
+    (liens ? '« Texte + liens » ouvre directement la conversation avec ' + dest.nom + ' ; les photos et sons s\'ouvrent par leurs liens.'
+      : '« Message » ouvre directement la conversation avec ' + dest.nom + '.') +
     (partage && nbF ? '\n\n« Avec les photos et sons joints » envoie les fichiers eux-mêmes ; il faut alors choisir ' + dest.nom + ' dans WhatsApp.' : ''), boutons);
   if (k === 'lien') return ouvrirWhatsApp(dest.tel, texte);
   if (k !== 'fichiers') return;
-  if (!navigator.onLine) return toast('Pas de réseau : les fichiers ne peuvent pas être récupérés', 4000);
+  if (!navigator.onLine && !dest.obs.every(o => o._fichiers)) return toast('Pas de réseau : les fichiers ne peuvent pas être récupérés', 4000);
   try {
     const files = await fichiersWhatsApp(dest.obs, t => toast(t, 2500));
     try { await navigator.clipboard.writeText(texte); } catch (e) { }
@@ -1895,7 +1958,7 @@ function formIntervenant(i, depuisChantier) {
       const x = { nom: nom.value, type: type.value, ouvrages: ouvragesCoches(), telephone: tel.value.trim() };
       const r = i ? await api('admin_interv', { interv: Object.assign(x, { row: i.row, nomOriginal: i.nom, typeOriginal: i.type }) })
                   : await api(S.user.role === 'Admin' && !depuisChantier ? 'admin_interv' : 'add_interv', { interv: x });
-      S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
+      S.ref.intervenants = r.intervenants; trierRef(); ecrire('rc_ref', S.ref);
       // Serveur trop ancien : le numéro n'a pas été enregistré
       if (x.telephone && !(r.intervenants || []).some(y => 'telephone' in y)) {
         await choix('Numéro non enregistré', "Le script serveur n'est pas à jour : il ne sait pas encore enregistrer les numéros de téléphone.\n\n" +
@@ -1918,7 +1981,7 @@ function formIntervenant(i, depuisChantier) {
     if (!confirm('Supprimer la ligne « ' + i.nom + ' — ' + i.type + ' » ? Les observations déjà saisies ne sont pas modifiées.')) return;
     try {
       const r = await api('admin_interv_del', { row: i.row, nom: i.nom, type: i.type });
-      S.ref.intervenants = r.intervenants; ecrire('rc_ref', S.ref);
+      S.ref.intervenants = r.intervenants; trierRef(); ecrire('rc_ref', S.ref);
       majListes(); fermerModal(); toast('Ligne supprimée');
     } catch (err) { toast(err.message, 4000); }
   } }, 'Supprimer') : null;
@@ -2125,6 +2188,7 @@ $('btn-vider-cache').addEventListener('click', async () => {
   if (S.user && !S.user.email) { S.user = null; ecrire('rc_user', null); }   // ancienne version sans email
   if (S.session && !S.session.ouvrage) { S.session = null; ecrire('rc_session', null); }   // ancienne version
   if (!S.ref.ouvrages) S.ref = { ouvrages: [], intervenants: [], utilisateurs: [] };
+  trierRef();
   rendreReglages();
   // Demande au navigateur de ne pas effacer les données locales (observations en attente)
   if (navigator.storage && navigator.storage.persist) {

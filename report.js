@@ -189,7 +189,14 @@
       // ce qui figure déjà dans le titre du groupe n'est pas répété
       const zone = [tri === 'ouvrage' ? '' : o.ouvrage, o.niveau].filter(Boolean).join(' · ');
       const quand = tri === 'date' || tri === 'ouvrage' ? o.heure : o.date + ' à ' + o.heure;
-      doc.text('N° ' + (n + 1) + '   ' + quand + (zone ? '   ' + zone : ''), X + 4, y + 5.4);
+      // N° (gras), rappel de l'ouvrage et de la date (jj/mm/aa) en plus petit, puis heure et niveau
+      let tx = X + 4;
+      const seg = (t, style, taille, coul, apres) => { police(style, taille); couleur(coul); doc.text(t, tx, y + 5.4); tx += doc.getTextWidth(t) + apres; };
+      const dCourte = String(o.date || '').replace(/^(\d{2}\/\d{2}\/)\d{2}(\d{2})$/, '$1$2');
+      seg('N° ' + (n + 1), 'bold', 10.5, NAVY, 3);
+      seg([o.ouvrage, dCourte].filter(Boolean).join(' · '), 'normal', 8.5, GRIS, 3.5);
+      police('bold', 10.5); couleur(NAVY);
+      doc.text(quand + (zone ? '   ' + zone : ''), tx, y + 5.4);
       const droite = (o.priorite === 'Urgente' ? 'URGENT   ' : '') + (o.statut || '');
       if (o.priorite === 'Urgente') couleur(ROUGE);
       doc.text(droite, X + LW - 3, y + 5.4, { align: 'right' });

@@ -214,3 +214,10 @@ button.wa:active{background:#e7f9ee}
 .wa-barre{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:transparent;border:0;padding:4px 0;margin:6px 0}
 .wa-groupe{display:inline-flex;align-items:center;gap:2px}
 .wa-pj{border:1px solid #25D366;background:#fff;border-radius:999px;width:28px;height:26px;padding:0;font-size:13px;cursor:pointer}
+
+/* Liste&Edit : regroupement par ouvrage puis par date */
+.grp-ouv{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 4px;padding:6px 2px;border-bottom:2px solid var(--navy);font-weight:700;font-size:16px;color:var(--navy)}
+.grp-date{display:flex;justify-content:space-between;margin:8px 0 4px 10px;padding:2px 2px;border-bottom:1px solid var(--line);font-weight:600;font-size:13.5px;color:var(--muted)}
+.grp-ouv .nb,.grp-date .nb{font-weight:400;font-size:12px;color:var(--muted)}
+#liste .item{margin-left:10px}
+.item .txt.act{color:var(--txt);opacity:.85}

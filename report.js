@@ -149,7 +149,7 @@
     // Niveaux de regroupement : par ouvrage -> Groupe > Ouvrage ; par intervenant -> Intervenant ; par date -> Jour
     const IND = 5;                                   // décalage par niveau (≈ 3 caractères)
     const tri = opt.tri || 'date';
-    const cles = o => tri === 'ouvrage' ? [o.groupe || 'Autres', o.ouvrage || '—']
+    const cles = o => tri === 'ouvrage' ? [o.ouvrage || '—', o.date || '—']     // ouvrage, puis date
       : tri === 'intervenant' ? [(o.intervenants && o.intervenants[0]) || '—']
       : [o.date];
     const effectif = {};
@@ -188,7 +188,7 @@
       police('bold', 10.5); couleur(NAVY);
       // ce qui figure déjà dans le titre du groupe n'est pas répété
       const zone = [tri === 'ouvrage' ? '' : o.ouvrage, o.niveau].filter(Boolean).join(' · ');
-      const quand = tri === 'date' ? o.heure : o.date + ' à ' + o.heure;
+      const quand = tri === 'date' || tri === 'ouvrage' ? o.heure : o.date + ' à ' + o.heure;
       doc.text('N° ' + (n + 1) + '   ' + quand + (zone ? '   ' + zone : ''), X + 4, y + 5.4);
       const droite = (o.priorite === 'Urgente' ? 'URGENT   ' : '') + (o.statut || '');
       if (o.priorite === 'Urgente') couleur(ROUGE);
@@ -210,8 +210,19 @@
       const blocTexte = (xT, wT, y0, muet) => {
         let yy = y0;
         const titre = t => { if (!muet) { police('bold', 8.5); couleur(NAVY); doc.text(t, xT, yy + 2.9); } yy += 3.9; };
-        const texte = t => {
+        // Repère en début de bloc : tiret (observation) ou flèche (action), texte en retrait suspendu
+        const IM = 4;
+        const repere = (type, yb) => {
+          if (muet) return;
+          if (type === 'tiret') { police('bold', TT); couleur(NOIR); doc.text('–', xT, yb); return; }
+          const ym = yb - 1.05;                      // flèche dessinée (la police du PDF n'a pas le caractère →)
+          doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.35);
+          doc.line(xT, ym, xT + 2.7, ym); doc.line(xT + 2.7, ym, xT + 1.8, ym - 0.85); doc.line(xT + 2.7, ym, xT + 1.8, ym + 0.85);
+        };
+        const texte = (t, type) => {
+          repere(type, yy + lhT * 0.75);
           police('normal', TT); couleur(NOIR);
+          const xT0 = xT, wT0 = wT; xT += IM; wT -= IM;
           String(t || '').replace(/\r/g, '').split(/\n+/).forEach(par => {
             par = par.trim(); if (!par) return;
             if (arabeOk && ARABE.test(par)) { yy += paragrapheArabe(par, xT, wT, TT, lhT, yy, muet, false); police('normal', TT); return; }
@@ -229,9 +240,10 @@
             });
           });
           yy += 1;
+          xT = xT0; wT = wT0;
         };
-        titre('Observation'); texte(o.observation || '(voir enregistrement vocal)');
-        if (o.action) { titre('Action à faire'); texte(o.action); }
+        texte(o.observation || '(voir enregistrement vocal)', 'tiret');
+        if (o.action) texte(o.action, 'fleche');
         if (liens.length) {
           police('bold', 8.5); couleur(GRIS);
           if (!muet) doc.text('Vocal :', xT, yy + 3);
@@ -300,9 +312,14 @@
         const hTxt = blocTexte(X, LW, y, true);
         if (hTxt <= BAS - HAUT) { place(hTxt); y += blocTexte(X, LW, y, false); }
         else {                                   // texte plus long qu'une page : rendu ligne à ligne avec sauts de page
-          police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Observation', X, y + 2.9); y += 3.9;
-          justifie(o.observation || '(voir enregistrement vocal)', X, LW, TT, IL); y += 1;
-          if (o.action) { police('bold', 8.5); couleur(NAVY); place(4.5); doc.text('Action à faire', X, y + 2.9); y += 3.9; justifie(o.action, X, LW, TT, IL); y += 1; }
+          place(5); police('bold', TT); couleur(NOIR); doc.text('–', X, y + ligneH(TT, IL) * 0.75); police('normal', TT);
+          justifie(o.observation || '(voir enregistrement vocal)', X + 4, LW - 4, TT, IL); y += 1;
+          if (o.action) {
+            place(5); const ym = y + ligneH(TT, IL) * 0.75 - 1.05;
+            doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.35);
+            doc.line(X, ym, X + 2.7, ym); doc.line(X + 2.7, ym, X + 1.8, ym - 0.85); doc.line(X + 2.7, ym, X + 1.8, ym + 0.85);
+            justifie(o.action, X + 4, LW - 4, TT, IL); y += 1;
+          }
         }
       }
       doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.3);

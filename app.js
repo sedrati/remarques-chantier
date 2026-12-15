@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v63';
+const VERSION_CODE = 'v64';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -402,6 +402,20 @@ function groupesOuvrages() {
   return g;
 }
 // Intervenants affectés à un ouvrage (le maître d'ouvrage en dernier)
+// Classement des observations : ouvrage (ordre des colonnes de la cartographie Excel), puis date, puis intervenant
+function rangOuvrage(o) {
+  const L = S.ref.ouvrages || [];
+  const k = L.findIndex(x => x.code === o.codeOuvrage || x.libelle === o.ouvrage);
+  if (k < 0) return 99999;
+  return typeof L[k].ordre === 'number' ? L[k].ordre : k;
+}
+const premierNom = o => String(((o.noms && o.noms.length ? o.noms : (o.intervenants || []).map(x => parseInterv(x).nom)).slice().sort((a, b) => a.localeCompare(b, 'fr'))[0]) || '');
+const cleDate = o => String(o.date || '').split('/').reverse().join('');
+function classerObservations(obs, recentsDabord) {
+  const sens = recentsDabord ? -1 : 1;
+  return obs.slice().sort((a, b) => (rangOuvrage(a) - rangOuvrage(b)) || sens * cleDate(a).localeCompare(cleDate(b)) ||
+    premierNom(a).localeCompare(premierNom(b), 'fr', { sensitivity: 'base' }) || ((a.t || 0) - (b.t || 0)));
+}
 // Ordre alphabétique partout (nom, puis type d'activité)
 const triInterv = (a, b) => String(a.nom || '').localeCompare(String(b.nom || ''), 'fr', { sensitivity: 'base', numeric: true }) ||
   String(a.type || '').localeCompare(String(b.type || ''), 'fr', { sensitivity: 'base' });
@@ -1281,17 +1295,34 @@ function afficherListe() {
   $('l-nb').textContent = obs.length ? obs.length + ' observation' + (obs.length > 1 ? 's' : '') : '';
   $('l-wa').replaceChildren(...[obs.length ? barreWhatsApp(obs, 'Envoyer les observations affichées à :') : null].filter(Boolean));
   if (!obs.length) { l.append(el('p', { class: 'muted center' }, 'Aucune observation avec ces filtres.')); return; }
-  obs.forEach(o => l.append(el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
+  // Regroupées par ouvrage (ordre de la cartographie), puis par date (la plus récente d'abord), puis par intervenant
+  const classees = classerObservations(obs, true);
+  const nbPar = {}; classees.forEach(o => { nbPar[o.ouvrage] = (nbPar[o.ouvrage] || 0) + 1; nbPar[o.ouvrage + '|' + o.date] = (nbPar[o.ouvrage + '|' + o.date] || 0) + 1; });
+  let ouvPrec = null, datePrec = null;
+  classees.forEach(o => {
+    if (o.ouvrage !== ouvPrec) {
+      l.append(el('div', { class: 'grp-ouv' }, el('span', {}, o.ouvrage || '—'), el('span', { class: 'nb' }, nbPar[o.ouvrage] + ' obs.')));
+      ouvPrec = o.ouvrage; datePrec = null;
+    }
+    if (o.date !== datePrec) {
+      l.append(el('div', { class: 'grp-date' }, el('span', {}, o.date), el('span', { class: 'nb' }, String(nbPar[o.ouvrage + '|' + o.date]))));
+      datePrec = o.date;
+    }
+    l.append(ligneObservation(o));
+  });
+}
+function ligneObservation(o) {
+  return (el('div', { class: 'item ' + String(o.statut || 'Ouvert').split(' ')[0], onclick: () => formObservation(o) },
     o.miniIds && o.miniIds[0] ? el('img', { class: 'vign zoomable', src: vignette(o.miniIds[0], VIGN), alt: '', loading: 'lazy',
       onclick: ev => { ev.stopPropagation(); ouvrirPhoto(o.miniIds.map(id => ({ distant: id })), 0, ev.currentTarget); } }) : null,
     el('div', { class: 'corps' },
-      el('div', { class: 'h' }, el('span', {}, o.date + ' ' + o.heure + ' · ' + (o.inspecteur || '')),
+      el('div', { class: 'h' }, el('span', {}, o.heure + (o.niveau ? ' · ' + o.niveau : '') + ' · ' + (o.inspecteur || '')),
         el('span', { class: 'st ' + String(o.statut || 'Ouvert').split(' ')[0] }, o.statut || 'Ouvert')),
-      el('div', { class: 'z' }, o.ouvrage + (o.niveau ? ' · ' + o.niveau : '') + ' — ' + (o.noms || []).join(', ')),
+      el('div', { class: 'z' }, (o.noms || []).join(', ') || '—'),
       o.priorite === 'Urgente' ? el('div', { class: 'u' }, 'URGENT') : null,
-      el('div', { class: 'txt' }, o.observation || '(voir enregistrement vocal)'),
-      o.action ? el('div', { class: 'muted small' }, '→ ' + o.action) : null,
-      actionsRapides(o)))));
+      el('div', { class: 'txt' }, '– ' + (o.observation || '(voir enregistrement vocal)')),
+      o.action ? el('div', { class: 'txt act' }, '→ ' + o.action) : null,
+      actionsRapides(o))));
 }
 
 // Boutons rapides sur chaque ligne de la liste (sans ouvrir la fiche)
@@ -1576,10 +1607,9 @@ $('btn-pdf').addEventListener('click', async () => {
     const r = await api('report', Object.assign({ du, au }, filtres));
     let obs = r.observations.filter(o => passeMulti(o, RF));   // aussi filtré ici (serveur d'une version antérieure)
     if (!obs.length) { prog.textContent = ''; return toast('Aucune observation sur cette période avec ces filtres'); }
-    const tri = $('r-tri').value;
-    const rang = {}; (S.ref.ouvrages || []).forEach((o, i) => { rang[o.libelle] = i; });
-    if (tri === 'ouvrage') obs = obs.slice().sort((a, b) => ((rang[a.ouvrage] ?? 999) - (rang[b.ouvrage] ?? 999)) || a.t - b.t);
-    if (tri === 'intervenant') obs = obs.slice().sort((a, b) => String(a.noms[0] || '').localeCompare(String(b.noms[0] || '')) || a.t - b.t);
+    // Classement unique : ouvrage (ordre de la cartographie), puis date, puis intervenant
+    const tri = 'ouvrage';
+    obs = classerObservations(obs, false);
 
     let images = {}, introuvables = 0;
     if ($('r-photos').checked) {
@@ -1601,7 +1631,7 @@ $('btn-pdf').addEventListener('click', async () => {
       filtres: {
         ouvrage: libOuv, intervenant: RF.ints.join(', '), noms: RF.ints.slice(), types: RF.types.join(', '),
         statut: filtres.statut === 'nonleve' ? 'Non levées' : '',
-        tri: { date: 'par date', ouvrage: 'par ouvrage', intervenant: 'par intervenant' }[tri]
+        tri: 'par ouvrage, puis date et intervenant'
       }
     });
     const court = (t, mot) => t.length ? '_' + (t.length <= 2 ? t.join('_') : t.length + '_' + mot) : '';
@@ -1703,8 +1733,8 @@ function texteWhatsApp(dest, obs) {
     L.push('*' + (obs.length > 1 ? (k + 1) + '. ' : '') + (o.ouvrage || '') + (o.niveau ? ' · ' + o.niveau : '') + '* — ' + (o.date || '') + (o.heure ? ' ' + o.heure : '') +
       (o.priorite === 'Urgente' ? ' — ⚠️ URGENT' : '') + (o.statut && o.statut !== 'Ouvert' ? ' — ' + o.statut : ''));
     if (o.localisation) L.push('📍 ' + o.localisation);
-    L.push('📝 ' + (o.observation || '(voir message vocal)'));
-    if (o.action) L.push('➡️ À faire : ' + o.action);
+    L.push('- ' + (o.observation || '(voir message vocal)'));
+    if (o.action) L.push('→ ' + o.action);
     (o.photos || []).forEach((u, i) => L.push('📷 Photo ' + (i + 1) + ' : ' + u));
     (o.audioObs || []).concat(o.audioAct || []).forEach((u, i) => L.push('🎤 Message vocal ' + (i + 1) + ' : ' + u));
     if (o._sansLiens) L.push('📎 ' + o._nbFichiers + ' photo(s) / message(s) vocal(aux) : envoyés à part');

@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v77';
+const VERSION_CODE = 'v79';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2406,14 +2406,87 @@ async function chargerVisites(garderMessage) {
 }
 const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const libJour = j => { const d = new Date(j + 'T12:00:00'); return isNaN(d) ? j : JOURS[d.getDay()] + ' ' + j.split('-').reverse().join('/'); };
+/* ---- Passages tagués (ouvrage, étage, intervenants, texte) et regroupement Ouvrage > Intervenant > Inspecteur ---- */
+const NON_OUV = 'Ouvrage non précisé', NON_INT = 'Intervenant non précisé';
+// Passages d'un enregistrement (anciennes transcriptions sans tags : un seul passage non classé)
+function passagesDe(x) {
+  if (Array.isArray(x.passages)) return x.passages;
+  const t = x.motamot || x.resume || '';
+  return t ? [{ ouvrage: '', etage: '', intervenants: [], texte: t }] : [];
+}
+const estTranscrit = x => Array.isArray(x.passages) || !!(x.motamot || x.resume);
+// Liste à plat : un élément par passage, avec l'enregistrement d'origine
+function passagesVisites(ms) {
+  const out = [];
+  ms.forEach(x => passagesDe(x).forEach(p => out.push(Object.assign({}, p, { x, inspecteur: x.inspecteur || '', jour: x.visite }))));
+  return out;
+}
+function grouperPassages(ps) {
+  const rgO = o => o ? rangOuvrage({ ouvrage: o, codeOuvrage: ((S.ref.ouvrages || []).find(x => x.libelle === o) || {}).code }) : 1e9;
+  const G = {};
+  ps.forEach(p => {
+    const o = p.ouvrage || NON_OUV;
+    (p.intervenants && p.intervenants.length ? p.intervenants : [NON_INT]).forEach(i => {
+      const go = G[o] = G[o] || {}, gi = go[i] = go[i] || {};
+      (gi[p.inspecteur] = gi[p.inspecteur] || []).push(p);
+    });
+  });
+  const tri = (a, b) => String(a).localeCompare(String(b), 'fr', { sensitivity: 'base' });
+  return Object.keys(G).sort((a, b) => (rgO(a === NON_OUV ? '' : a) - rgO(b === NON_OUV ? '' : b)) || tri(a, b)).map(o => ({
+    ouvrage: o,
+    intervenants: Object.keys(G[o]).sort((a, b) => (a === NON_INT) - (b === NON_INT) || tri(a, b)).map(i => ({
+      nom: i,
+      inspecteurs: Object.keys(G[o][i]).sort(tri).map(u => ({ nom: u, items: G[o][i][u].sort((a, b) => String(a.x.debut).localeCompare(String(b.x.debut))) }))
+    }))
+  }));
+}
+const ligneP = (p, avecDate) => (avecDate ? p.jour.split('-').reverse().join('/').replace(/\/(\d\d)(\d\d)$/, '/$2') + ' · ' : '') + (p.etage ? p.etage + ' : ' : '') + p.texte;
+// WhatsApp à un intervenant cité : ses passages, avec les liens des photos et des sons des enregistrements concernés
+function whatsappPassages(nom, items) {
+  const tel = numeroWhatsApp(telephoneDe(nom));
+  if (!tel) return null;
+  const b = el('button', { type: 'button', class: 'wa', title: 'Envoyer sur WhatsApp à ' + nom, onclick: ev => {
+    ev.stopPropagation();
+    const L = [], vus = new Set();
+    items.forEach(p => {
+      L.push('*' + [p.ouvrage, p.etage].filter(Boolean).join(' · ') + '*' + (p.ouvrage || p.etage ? ' — ' : '') + p.jour.split('-').reverse().join('/'));
+      L.push('- ' + p.texte);
+      if (!vus.has(p.x.id)) {
+        vus.add(p.x.id);
+        (p.x.photos || []).forEach((u, k) => L.push('📷 Photo ' + (k + 1) + ' : ' + u));
+        if (p.x.audio) L.push('🎤 Message vocal : ' + p.x.audio);
+      }
+      L.push('');
+    });
+    ouvrirWhatsApp(tel, L.join('\n').trim());
+  } });
+  b.innerHTML = ICONE_WA;
+  return b;
+}
+function rendreGroupes(ps, avecDate) {
+  const out = [];
+  grouperPassages(ps).forEach(go => {
+    out.push(el('div', { class: 'grp-ouv' }, el('span', {}, go.ouvrage)));
+    go.intervenants.forEach(gi => {
+      const tous = gi.inspecteurs.flatMap(u => u.items);
+      out.push(el('div', { class: 'vv-int' }, el('span', {}, gi.nom), gi.nom !== NON_INT ? whatsappPassages(gi.nom, tous) : null));
+      gi.inspecteurs.forEach(gu => {
+        out.push(el('div', { class: 'vv-user' }, gu.nom || '—'));
+        gu.items.forEach(p => out.push(el('div', { class: 'vv-pass', dir: 'auto' }, '– ' + ligneP(p, avecDate),
+          el('span', { class: 'vv-ref' }, ' Enr ' + (p.x._n || '')))));
+      });
+    });
+  });
+  return out;
+}
+
 async function majVisites() {
   if (!$('vv-liste')) return;
   let locaux = [], photosLocales = 0; try { locaux = await QV.all(); } catch (e) { }
   photosLocales = locaux.filter(x => x.type === 'photo').length; locaux = locaux.filter(x => x.type !== 'photo');
   const tous = S.visites.concat(locaux.filter(l => !S.visites.some(v => v.id === l.id))
     .map(l => ({ id: l.id, visite: l.visite, debut: l.debut, duree: l.duree / 60, inspecteur: S.user ? S.user.nom : '', local: true })));
-  const mode = $('vv-mode').value;
-  const nonTr = tous.filter(x => !x.local && !x[mode]).length, attente = tous.filter(x => x.local).length;
+  const nonTr = tous.filter(x => !x.local && !Array.isArray(x.passages)).length, attente = tous.filter(x => x.local).length;
   $('vv-transcrire').textContent = nonTr ? 'Transcrire (' + nonTr + ')' : 'Rien à transcrire';
   $('vv-transcrire').disabled = !nonTr;
   $('vv-jour').textContent = 'du ' + libJour(jourDe(Date.now()));
@@ -2427,20 +2500,22 @@ async function majVisites() {
   jours.forEach(j => {
     const ms = par[j].sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
     const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
-    const mot = ms.filter(x => x.motamot).length, res = ms.filter(x => x.resume).length;
+    const tr = ms.filter(estTranscrit).length;
+    const ouvs = Array.from(new Set(ms.flatMap(x => passagesDe(x).map(p => p.ouvrage)).filter(Boolean)));
     const nbPh = ms.reduce((s, x) => s + (x.miniIds || []).length, 0);
     L.append(el('div', { class: 'item vv-item', onclick: () => ficheVisite(j, ms) },
       el('div', { class: 'corps' },
         el('div', { class: 'h' }, el('span', {}, libJour(j)), el('span', { class: 'muted small' }, ms.length + ' enreg. · ' + mmss(min * 60))),
         (ms.find(x => x.commentaire) || {}).commentaire ? el('div', { class: 'small vv-com', dir: 'auto' }, '💬 ' + ms.find(x => x.commentaire).commentaire) : null,
-        el('div', { class: 'muted small' }, (nbPh ? '📷 ' + nbPh + ' · ' : '') + 'Mot à mot : ' + mot + '/' + ms.length + ' · Résumé : ' + res + '/' + ms.length +
-          (ms.some(x => x.local) ? ' · en attente d\'envoi' : '') + (ms.some(x => x.erreur && !x[mode]) ? ' · ⚠ erreur de transcription' : '')))));
+        ouvs.length ? el('div', { class: 'small' }, ouvs.join(' · ')) : null,
+        el('div', { class: 'muted small' }, (nbPh ? '📷 ' + nbPh + ' · ' : '') + 'Transcrits : ' + tr + '/' + ms.length +
+          (ms.some(x => x.local) ? ' · en attente d\'envoi' : '') + (ms.some(x => x.erreur && !estTranscrit(x)) ? ' · ⚠ erreur de transcription' : '')))));
   });
 }
-$('vv-mode').addEventListener('change', majVisites);
 // Recherche par mots-clés (tous les mots, sans tenir compte des accents ni des majuscules)
 const motsCles = () => norm($('vr-q').value).split(/\s+/).filter(Boolean);
-const correspond = (x, q) => { const t = norm([x.motamot, x.resume, x.inspecteur, x.commentaire].join(' ')); return q.every(m => t.indexOf(m) >= 0); };
+const textePassage = p => [p.ouvrage, p.etage, (p.intervenants || []).join(' '), p.texte, p.inspecteur].join(' ');
+const correspond = (x, q) => { const t = norm([x.inspecteur, x.commentaire].concat(passagesDe(x).map(textePassage)).join(' ')); return q.every(m => t.indexOf(m) >= 0); };
 $('vr-q').addEventListener('input', majVisites);
 (() => { const a = new Date(), d = new Date(Date.now() - 29 * 86400000); $('vr-du').value = jourDe(d); $('vr-au').value = jourDe(a); })();
 // Rapport PDF des visites vocales
@@ -2448,52 +2523,54 @@ $('vr-pdf').addEventListener('click', async () => {
   let du = $('vr-du').value, au = $('vr-au').value || du;
   if (!du) return toast('Choisissez une date de début');
   if (au < du) { const t = du; du = au; au = t; }
-  const info = $('vr-info'), out = $('vr-out'), contenu = $('vr-contenu').value, q = motsCles();
+  const info = $('vr-info'), out = $('vr-out'), q = motsCles(), avecPhotos = $('vr-photos').checked;
   out.innerHTML = ''; info.textContent = 'Préparation…';
-  if (navigator.onLine) await chargerVisites();
-  const avecPhotos = $('vr-photos').checked;
-  const pts = (x, cle, photos) => {
-    const t = String(x[cle] || '').trim(); if (!t) return [];
-    x._u = x.inspecteur || '';
-    let lignes = cle === 'resume' && /^\s*[-–•]/m.test(t) ? t.split(/\n+/).map(l => l.trim()).filter(Boolean) : [t];
-    if (q.length) lignes = lignes.filter(l => q.every(m => norm(l).indexOf(m) >= 0));   // avec mots-clés : seuls les passages qui les contiennent
-    const p = lignes.map(l => ({ t: l }));
-    if (photos && avecPhotos && p.length && (x.miniIds || []).length) p[p.length - 1].photos = x.miniIds.map((id, k) => ({ id, url: (x.photos || [])[k] || '' }));
-    return p;
-  };
-  const par = {};
-  S.visites.filter(x => x.visite >= du && x.visite <= au).forEach(x => { (par[x.visite] = par[x.visite] || []).push(x); });
-  const jours = Object.keys(par).sort().map(j => {
-    const ms = grouperParUtilisateur(par[j]);
-    const blocs = [];
-    // nom de l'utilisateur en petit avant son premier passage
-    const avecNoms = p => { let prec = null; p.forEach(x => { if (x.u !== prec) { x.utilisateur = x.u; prec = x.u; } }); return p; };
-    const pu = (x, cle, ph) => pts(x, cle, ph).map(y => Object.assign(y, { u: x.inspecteur || '' }));
-    if (contenu !== 'motamot') { const p = avecNoms(ms.flatMap(x => pu(x, 'resume', true))); if (p.length) blocs.push({ titre: 'Résumé', points: p }); }
-    if (contenu !== 'resume') { const p = avecNoms(ms.flatMap(x => pu(x, 'motamot', !blocs.length))); if (p.length) blocs.push({ titre: 'Mot à mot', points: p }); }
-    const insp = Array.from(new Set(ms.map(x => x.inspecteur).filter(Boolean))).join(', ');
-    const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
-    return { titre: 'Visite du ' + libJour(j), infos: [insp, mmss(min * 60)].filter(Boolean).join(' · '), blocs,
-      commentaire: (ms.find(x => x.commentaire) || {}).commentaire || '' };
-  }).filter(j => j.blocs.length);
-  if (!jours.length) { info.textContent = ''; return toast(q.length ? 'Aucun passage transcrit ne contient ces mots-clés sur cette période' : 'Aucune visite transcrite sur cette période', 4500); }
+  if (navigator.onLine) await chargerVisites(true);
+  const periode = S.visites.filter(x => x.visite >= du && x.visite <= au);
+  // numéro d'enregistrement dans sa journée (Enr n)
+  const parJ = {}; periode.forEach(x => { (parJ[x.visite] = parJ[x.visite] || []).push(x); });
+  Object.values(parJ).forEach(ms => grouperParUtilisateur(ms).forEach((x, k) => { x._n = k + 1; }));
+  let ps = passagesVisites(periode);
+  if (q.length) ps = ps.filter(p => q.every(m => norm(textePassage(p)).indexOf(m) >= 0));
+  if (!ps.length) {
+    info.textContent = '';
+    return toast(q.length ? 'Aucun passage transcrit ne contient ces mots-clés sur cette période'
+      : periode.length ? periode.length + ' enregistrement(s) sur cette période, mais aucun n\'est encore transcrit : lancez « Transcrire » d\'abord'
+      : 'Aucune visite vocale sur cette période (vérifiez les dates Du / Au)', 5000);
+  }
+  // Ouvrage > Intervenant > Inspecteur ; photos de l'enregistrement une fois par groupe
+  const sections = grouperPassages(ps).map(go => ({
+    titre: go.ouvrage, infos: '',
+    blocs: go.intervenants.map(gi => {
+      const points = [];
+      gi.inspecteurs.forEach(gu => {
+        const vus = new Set();
+        gu.items.forEach((p, k) => {
+          const pt = { t: ligneP(p, true) };
+          if (k === 0) pt.utilisateur = gu.nom || '—';
+          if (avecPhotos && !vus.has(p.x.id) && (p.x.miniIds || []).length) { vus.add(p.x.id); pt.photos = p.x.miniIds.map((id, i) => ({ id, url: (p.x.photos || [])[i] || '' })); }
+          points.push(pt);
+        });
+      });
+      return { titre: gi.nom, points };
+    })
+  }));
+  const coms = Object.keys(parJ).sort().map(j => [j, (parJ[j].find(x => x.commentaire) || {}).commentaire]).filter(c => c[1]);
+  if (coms.length && !q.length) sections.push({ titre: 'Commentaires des visites', infos: '', blocs: [{ titre: '', points: coms.map(c => ({ t: c[0].split('-').reverse().join('/') + ' : ' + c[1] })) }] });
   let policeArabe = null;
-  if (jours.some(j => j.blocs.some(b => b.points.some(p => /[\u0600-\u06FF]/.test(p.t))))) { try { policeArabe = await chargerPoliceArabe(); } catch (e) { } }
-  // Miniatures des photos liées aux phases (cache de l'appareil, sinon serveur)
+  if (ps.some(p => /[\u0600-\u06FF]/.test(p.texte))) { try { policeArabe = await chargerPoliceArabe(); } catch (e) { } }
   let images = {};
-  const idsPh = jours.flatMap(j => j.blocs.flatMap(b => b.points.flatMap(p => (p.photos || []).map(x => x.id))));
+  const idsPh = sections.flatMap(j => j.blocs.flatMap(b => b.points.flatMap(p => (p.photos || []).map(x => x.id))));
   if (idsPh.length) { try { images = (await obtenirImages(Array.from(new Set(idsPh)), t => { info.textContent = t; })).images; } catch (e) { } }
-  jours.forEach(j => j.blocs.forEach(b => b.points.forEach(p => { (p.photos || []).forEach(x => { x.src = images[x.id]; }); })));
-  const doc = window.construireRapportVisites(window.jspdf.jsPDF, jours, { du, au, motsCles: $('vr-q').value.trim(), policeArabe, auteur: S.user.nom });
+  sections.forEach(j => j.blocs.forEach(b => b.points.forEach(p => { (p.photos || []).forEach(x => { x.src = images[x.id]; }); })));
+  const doc = window.construireRapportVisites(window.jspdf.jsPDF, sections, { du, au, motsCles: $('vr-q').value.trim(), policeArabe, auteur: S.user.nom });
   const nom = ('Visites_vocales_' + du + (au !== du ? '_au_' + au : '') + (q.length ? '_' + q.join('_') : '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-]+/g, '_') + '.pdf';
   const blob = doc.output('blob'), url = URL.createObjectURL(blob);
-  info.textContent = jours.length + ' visite(s) — ' + doc.internal.getNumberOfPages() + ' page(s)';
+  info.textContent = ps.length + ' passage(s), ' + (sections.length - (coms.length && !q.length ? 1 : 0)) + ' ouvrage(s) — ' + doc.internal.getNumberOfPages() + ' page(s)';
   out.append(el('a', { class: 'btn primary', href: url, download: nom, target: '_blank' }, 'Ouvrir / télécharger'));
   const fichier = new File([blob], nom, { type: 'application/pdf' });
   if (navigator.canShare && navigator.canShare({ files: [fichier] })) out.append(el('button', { class: 'btn', onclick: () => navigator.share({ files: [fichier], title: nom }).catch(() => { }) }, 'Partager'));
 });
-
-// Fiche d'une visite : commentaire, phases (texte, photos, son), ajout / retrait de photos, suppression de la visite
 // Enregistrements regroupés par utilisateur (dans l'ordre où chacun a commencé), puis par heure
 function grouperParUtilisateur(ms) {
   const tri = ms.slice().sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
@@ -2502,6 +2579,7 @@ function grouperParUtilisateur(ms) {
 }
 function ficheVisite(jour, ms) {
   ms = grouperParUtilisateur(ms);
+  ms.forEach((x, k) => { x._n = k + 1; });
   const droits = ms.some(x => x.droits || x.local);
   const phase = t => String(t || '').trim().replace(/^[-–•]\s*/, '');
   const txt = (x, cle) => cle === 'resume' && /^\s*[-–•]/m.test(x[cle]) ? String(x[cle]).trim() : '- ' + phase(x[cle]);
@@ -2570,9 +2648,7 @@ function ficheVisite(jour, ms) {
       el('div', { class: 'vv-carte-h' }, el('b', {}, 'Enr ' + (k + 1)),
         el('span', { class: 'row' }, x.audio ? el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ Écouter')
           : el('span', { class: 'muted small' }, x.local ? 'en attente d\'envoi' : ''), suppr)),
-      x.resume ? el('div', { class: 'ro vv-texte', dir: 'auto' }, txt(x, 'resume')) : null,
-      x.motamot ? el('div', { class: 'vv-texte' + (x.resume ? ' vv-mot' : ''), dir: 'auto' }, txt(x, 'motamot')) : null,
-      !x.resume && !x.motamot && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrit') : null,
+      !estTranscrit(x) && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrit') : null,
       el('div', { class: 'vv-ph' }, ...vign,
         droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cet enregistrement',
           onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null));
@@ -2592,8 +2668,11 @@ function ficheVisite(jour, ms) {
       fermerModal(); chargerVisites();
     } catch (e) { toast(e.message, 4500); }
   } }, '🗑 Supprimer la visite') : null;
+  const passages = passagesVisites(ms);
   ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
     el('label', {}, 'Commentaire', com), okCom,
+    ...(passages.length ? rendreGroupes(passages, false) : [el('p', { class: 'muted small' }, 'Pas encore de transcription : appuyez sur « Transcrire ».')]),
+    el('div', { class: 'grp' }, 'Enregistrements'),
     ...ms.flatMap((x, k) => [k === 0 || (ms[k - 1].inspecteur || '') !== (x.inspecteur || '')
       ? el('div', { class: 'vv-user' }, x.inspecteur || (x.local ? (S.user ? S.user.nom : '') : '—')) : null, carte(x, k)]).filter(Boolean),
     fichierPhoto,
@@ -2603,8 +2682,8 @@ function ficheVisite(jour, ms) {
 // Transcription en lot de tous les enregistrements non encore transcrits (mode choisi dans la liste déroulante)
 $('vv-transcrire').addEventListener('click', async () => {
   if (!navigator.onLine) return toast('La transcription nécessite une connexion réseau');
-  const mode = $('vv-mode').value, b = $('vv-transcrire'), info = $('vv-trinfo'), barre = $('vv-barre');
-  b.disabled = true; $('vv-mode').disabled = true; S.trEnCours = true;
+  const mode = 'tag', b = $('vv-transcrire'), info = $('vv-trinfo'), barre = $('vv-barre');
+  b.disabled = true; S.trEnCours = true;
   const maj = (fait, total) => {
     const pc = total ? Math.round(fait / total * 100) : 0;
     barre.hidden = false; barre.firstElementChild.style.width = pc + '%';
@@ -2613,10 +2692,10 @@ $('vv-transcrire').addEventListener('click', async () => {
   try {
     await envoyerVisites();
     await chargerVisites(true);
-    const total = S.visites.filter(x => !x[mode]).length;
+    const total = S.visites.filter(x => !Array.isArray(x.passages)).length;
     let fait = 0, echecs = 0;
     maj(0, total);
-    info.textContent = 'Transcription ' + (mode === 'resume' ? 'en résumé' : 'mot à mot') + ' en cours… gardez l\'application ouverte.';
+    info.textContent = 'Transcription en cours… gardez l\'application ouverte.';
     for (let tour = 0; tour < total + 20 && fait + echecs < total; tour++) {
       const r = await api('visites_transcribe', { mode, max: 1 });     // un enregistrement à la fois
       fait += r.faits; echecs += r.erreurs;
@@ -2627,7 +2706,7 @@ $('vv-transcrire').addEventListener('click', async () => {
     info.textContent = fait + ' enregistrement' + (fait > 1 ? 's' : '') + ' transcrit' + (fait > 1 ? 's' : '') +
       (echecs ? ' — ' + echecs + ' en échec (voir la colonne Erreur du Google Sheet), réessayez plus tard' : '.');
   } catch (e) { info.textContent = 'Transcription interrompue : ' + e.message; }
-  b.disabled = false; $('vv-mode').disabled = false; S.trEnCours = false;
+  b.disabled = false; S.trEnCours = false;
   setTimeout(() => { barre.hidden = true; }, 4000);
   chargerVisites(true);
 });
@@ -2636,7 +2715,9 @@ $('vv-actualiser').addEventListener('click', () => $('btn-actualiser').click());
 $('vv-aide').addEventListener('click', () => choix('Visite vocale',
   "Parlez librement en citant l'ouvrage, le niveau et l'intervenant.\n\n" +
   "Tous les enregistrements de la journée forment une seule visite.\n\n" +
-  "L'écran reste allumé pendant l'enregistrement ; sur iPhone, ne verrouillez pas le téléphone et ne quittez pas l'application.",
+  "L'écran reste allumé pendant l'enregistrement ; sur iPhone, ne verrouillez pas le téléphone et ne quittez pas l'application.\n\n" +
+  "« Transcrire » ne traite que les enregistrements pas encore transcrits. Chaque passage est classé par ouvrage, étage et intervenant cités ; " +
+  "le bouton vert à côté d'un intervenant (s'il a un téléphone) lui envoie ses passages sur WhatsApp.",
   [{ k: 'ok', l: 'Compris', cls: 'primary' }]));
 // L'application rouvre dans le mode utilisé en dernier (visite vocale ou inspection classique)
 if (S.user && lire('rc_mode', '') === 'vocal') afficher('v-visite');

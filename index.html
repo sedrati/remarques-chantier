@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=77">
+<link rel="stylesheet" href="style.css?v=79">
 </head>
 <body>
 
@@ -107,14 +107,7 @@
       </div>
     </div>
     <div class="card">
-      <div class="lbl">Transcription des enregistrements non encore transcrits</div>
-      <div class="row">
-        <select id="vv-mode" class="f1">
-          <option value="motamot">Mot à mot</option>
-          <option value="resume">Résumé (compte rendu par point)</option>
-        </select>
-        <button id="vv-transcrire" type="button" class="btn primary">Transcrire</button>
-      </div>
+      <button id="vv-transcrire" type="button" class="btn primary vv-trbtn">Transcrire</button>
       <div id="vv-barre" class="barre" hidden><i></i></div>
       <p id="vv-trinfo" class="muted small"></p>
     </div>
@@ -124,11 +117,6 @@
         <label class="f1">Du<input id="vr-du" type="date"></label>
         <label class="f1">Au<input id="vr-au" type="date"></label>
       </div>
-      <label>Contenu<select id="vr-contenu">
-        <option value="resume">Résumé</option>
-        <option value="motamot">Mot à mot</option>
-        <option value="les2">Résumé + mot à mot</option>
-      </select></label>
       <label class="check"><input id="vr-photos" type="checkbox" checked> Inclure les photos</label>
       <label>Recherche par mots-clés <span class="muted">(facultatif)</span>
         <input id="vr-q" type="search" placeholder="ex. fissure TIGRE bloc C" autocomplete="off"></label>
@@ -319,10 +307,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=77"></script>
-<script src="config.js?v=77"></script>
-<script src="lib/jspdf.umd.min.js?v=77"></script>
-<script src="report.js?v=77"></script>
-<script src="app.js?v=77"></script>
+<script src="version.js?v=79"></script>
+<script src="config.js?v=79"></script>
+<script src="lib/jspdf.umd.min.js?v=79"></script>
+<script src="report.js?v=79"></script>
+<script src="app.js?v=79"></script>
 </body>
 </html>

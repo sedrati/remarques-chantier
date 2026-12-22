@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v74';
+const VERSION_CODE = 'v77';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2396,7 +2396,8 @@ setInterval(() => { if (navigator.onLine) envoyerVisites(); }, 60000);
 
 // Liste des visites (serveur + morceaux encore sur l'appareil)
 S.visites = lire('rc_visites', []);
-async function chargerVisites() {
+async function chargerVisites(garderMessage) {
+  if (!garderMessage && !S.trEnCours) { $('vv-trinfo').textContent = ''; $('vv-barre').hidden = true; }   // pas de message périmé
   if (navigator.onLine && S.user) {
     try { const r = await api('visites_list', { jours: 120 }); S.visites = r.morceaux || []; ecrire('rc_visites', S.visites); }
     catch (e) { $('vv-trinfo').textContent = 'Liste non mise à jour : ' + e.message; }
@@ -2602,24 +2603,40 @@ function ficheVisite(jour, ms) {
 // Transcription en lot de tous les enregistrements non encore transcrits (mode choisi dans la liste déroulante)
 $('vv-transcrire').addEventListener('click', async () => {
   if (!navigator.onLine) return toast('La transcription nécessite une connexion réseau');
-  const mode = $('vv-mode').value, b = $('vv-transcrire'), info = $('vv-trinfo');
-  b.disabled = true;
+  const mode = $('vv-mode').value, b = $('vv-transcrire'), info = $('vv-trinfo'), barre = $('vv-barre');
+  b.disabled = true; $('vv-mode').disabled = true; S.trEnCours = true;
+  const maj = (fait, total) => {
+    const pc = total ? Math.round(fait / total * 100) : 0;
+    barre.hidden = false; barre.firstElementChild.style.width = pc + '%';
+    barre.dataset.txt = fait + ' / ' + total + ' — ' + pc + ' %';
+  };
   try {
     await envoyerVisites();
-    let total = 0;
-    for (let tour = 0; tour < 30; tour++) {
-      info.textContent = 'Transcription ' + (mode === 'resume' ? 'en résumé' : 'mot à mot') + ' en cours… ' + (total ? total + ' fait' + (total > 1 ? 's' : '') : '') + ' (gardez l\'application ouverte)';
-      const r = await api('visites_transcribe', { mode });
-      total += r.faits;
-      if (!r.restants || !r.faits) {
-        info.textContent = total + ' enregistrement' + (total > 1 ? 's' : '') + ' transcrit' + (total > 1 ? 's' : '') +
-          (r.restants ? ' — ' + r.restants + ' en échec (voir la colonne Erreur du Google Sheet), réessayez plus tard' : '.');
-        break;
-      }
+    await chargerVisites(true);
+    const total = S.visites.filter(x => !x[mode]).length;
+    let fait = 0, echecs = 0;
+    maj(0, total);
+    info.textContent = 'Transcription ' + (mode === 'resume' ? 'en résumé' : 'mot à mot') + ' en cours… gardez l\'application ouverte.';
+    for (let tour = 0; tour < total + 20 && fait + echecs < total; tour++) {
+      const r = await api('visites_transcribe', { mode, max: 1 });     // un enregistrement à la fois
+      fait += r.faits; echecs += r.erreurs;
+      maj(Math.min(fait + echecs, total), total);
+      if (!r.restants || (!r.faits && r.erreurs >= 3) || (!r.faits && !r.erreurs)) break;
+      if (!r.faits && echecs >= 3) break;
     }
+    info.textContent = fait + ' enregistrement' + (fait > 1 ? 's' : '') + ' transcrit' + (fait > 1 ? 's' : '') +
+      (echecs ? ' — ' + echecs + ' en échec (voir la colonne Erreur du Google Sheet), réessayez plus tard' : '.');
   } catch (e) { info.textContent = 'Transcription interrompue : ' + e.message; }
-  b.disabled = false;
-  chargerVisites();
+  b.disabled = false; $('vv-mode').disabled = false; S.trEnCours = false;
+  setTimeout(() => { barre.hidden = true; }, 4000);
+  chargerVisites(true);
 });
+// 🔄 Actualiser (la barre du bas est masquée en mode visite vocale) : liste à jour et nouvelle version éventuelle
+$('vv-actualiser').addEventListener('click', () => $('btn-actualiser').click());
+$('vv-aide').addEventListener('click', () => choix('Visite vocale',
+  "Parlez librement en citant l'ouvrage, le niveau et l'intervenant.\n\n" +
+  "Tous les enregistrements de la journée forment une seule visite.\n\n" +
+  "L'écran reste allumé pendant l'enregistrement ; sur iPhone, ne verrouillez pas le téléphone et ne quittez pas l'application.",
+  [{ k: 'ok', l: 'Compris', cls: 'primary' }]));
 // L'application rouvre dans le mode utilisé en dernier (visite vocale ou inspection classique)
 if (S.user && lire('rc_mode', '') === 'vocal') afficher('v-visite');

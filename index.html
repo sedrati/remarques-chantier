@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=74">
+<link rel="stylesheet" href="style.css?v=77">
 </head>
 <body>
 
@@ -85,7 +85,8 @@
   <!-- ============ VISITE VOCALE ============ -->
   <section id="v-visite" class="view">
     <button id="vv-classique" type="button" class="btn vv-classique">← Inspection classique (ouvrage, intervenants, photos)</button>
-    <h2>Visite vocale <span id="vv-jour" class="muted small"></span></h2>
+    <h2 class="vv-titre">Visite vocale <span id="vv-jour" class="muted small"></span>
+      <button id="vv-aide" type="button" class="vv-aide" title="Aide" aria-label="Aide">?</button></h2>
     <div class="card vv-rec">
       <div id="vv-etat" class="vv-etat">Prêt à enregistrer</div>
       <div id="vv-chrono" class="vv-chrono">0:00</div>
@@ -104,8 +105,6 @@
         <div id="vv-nbphotos" class="muted small"></div>
         <div id="vv-vignettes" class="vv-ph"></div>
       </div>
-      <p class="muted small">Parlez librement en citant l'ouvrage, le niveau et l'intervenant. Tous les enregistrements de la journée forment une seule visite.
-        L'écran reste allumé pendant l'enregistrement ; sur iPhone, ne verrouillez pas le téléphone et ne quittez pas l'application.</p>
     </div>
     <div class="card">
       <div class="lbl">Transcription des enregistrements non encore transcrits</div>
@@ -116,6 +115,7 @@
         </select>
         <button id="vv-transcrire" type="button" class="btn primary">Transcrire</button>
       </div>
+      <div id="vv-barre" class="barre" hidden><i></i></div>
       <p id="vv-trinfo" class="muted small"></p>
     </div>
     <div class="card">
@@ -138,6 +138,7 @@
     </div>
     <h3>Visites enregistrées</h3>
     <div id="vv-liste"></div>
+    <button id="vv-actualiser" type="button" class="btn vv-actu">🔄 Actualiser</button>
   </section>
 
   <!-- ============ SAISIE ============ -->
@@ -318,10 +319,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=74"></script>
-<script src="config.js?v=74"></script>
-<script src="lib/jspdf.umd.min.js?v=74"></script>
-<script src="report.js?v=74"></script>
-<script src="app.js?v=74"></script>
+<script src="version.js?v=77"></script>
+<script src="config.js?v=77"></script>
+<script src="lib/jspdf.umd.min.js?v=77"></script>
+<script src="report.js?v=77"></script>
+<script src="app.js?v=77"></script>
 </body>
 </html>

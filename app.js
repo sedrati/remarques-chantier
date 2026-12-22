@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v82';
+const VERSION_CODE = 'v83';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -258,7 +258,8 @@ function apercuVideo(blob, max) {
 }
 // Élément à mettre en file d'envoi (photo compressée, ou vidéo + son aperçu)
 async function mediaVisite(f, morceau, visite) {
-  if (estVideo(f)) {
+  if (estVideo(f)) throw new Error('les vidéos ne sont pas acceptées (trop lourdes)');
+  if (false) {
     if (f.size > VID_MAX) throw new Error('vidéo trop lourde (' + Math.round(f.size / 1048576) + ' Mo, maximum 25 Mo) : filmez plus court');
     const mini = await apercuVideo(f, 800);
     return { id: 'vid' + uid(), type: 'photo', video: true, mime: (f.type || 'video/mp4').split(';')[0], morceau, visite, quand: new Date().toISOString(),
@@ -266,39 +267,6 @@ async function mediaVisite(f, morceau, visite) {
   }
   const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
   return { id: uid(), type: 'photo', morceau, visite, quand: new Date().toISOString(), full: await blobVersB64(full), mini: await blobVersB64(mini), miniBlob: mini };
-}
-// Caméra vidéo dans l'application (1 Mbit/s : ~7 Mo par minute) ; null si annulé, 'natif' si indisponible
-function filmer(avecSon) {
-  return new Promise(async res => {
-    if (!navigator.mediaDevices || !window.MediaRecorder) return res('natif');
-    let flux;
-    try { flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: !!avecSon }); }
-    catch (e) { try { flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); } catch (e2) { return res('natif'); } }
-    const mime = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-    const apercu = el('video', { autoplay: '', muted: '', playsinline: '' }); apercu.muted = true; apercu.srcObject = flux;
-    const chrono = el('div', { class: 'cam-chrono' }, 'Prêt');
-    const bRec = el('button', { type: 'button', class: 'btn danger big' }, '● Filmer');
-    const bAnn = el('button', { type: 'button', class: 'btn big' }, 'Annuler');
-    const fond = el('div', { class: 'cam' }, apercu, chrono, el('div', { class: 'cam-acts' }, bAnn, bRec));
-    document.body.append(fond);
-    let rec = null, morceaux = [], t0 = 0, minuterie = null;
-    const fin = val => { clearInterval(minuterie); flux.getTracks().forEach(t => t.stop()); fond.remove(); res(val); };
-    bAnn.onclick = () => { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } fin(null); };
-    bRec.onclick = () => {
-      if (rec) { if (rec.state !== 'inactive') rec.stop(); return; }
-      try { rec = new MediaRecorder(flux, Object.assign({ videoBitsPerSecond: 1000000, audioBitsPerSecond: 48000 }, mime ? { mimeType: mime } : {})); }
-      catch (e) { return fin('natif'); }
-      rec.ondataavailable = e => { if (e.data && e.data.size) morceaux.push(e.data); };
-      rec.onstop = () => { const type = (rec.mimeType || mime || 'video/webm').split(';')[0]; const b = new Blob(morceaux, { type });
-        fin(new File([b], 'video.' + (/mp4/.test(type) ? 'mp4' : 'webm'), { type })); };
-      rec.start(1000); t0 = Date.now(); bRec.textContent = '■ Arrêter'; chrono.classList.add('rec');
-      minuterie = setInterval(() => {
-        const s = Math.round((Date.now() - t0) / 1000);
-        chrono.textContent = '● ' + mmss(s) + ' / ' + mmss(VID_DUREE);
-        if (s >= VID_DUREE && rec.state !== 'inactive') rec.stop();
-      }, 250);
-    };
-  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -2418,14 +2386,6 @@ function terminerVisite() {
 // Photos liées à la phase d'enregistrement en cours (ou à la dernière phase, pendant une pause)
 $('vv-photo').addEventListener('click', () => $('vv-f-cam').click());
 $('vv-galerie').addEventListener('click', () => $('vv-f-gal').click());
-$('vv-video').addEventListener('click', async () => {
-  const phase = VV.etat === 'rec' ? VV.idPhase : VV.dernierePhase;
-  if (!phase) return toast("Démarrez l'enregistrement pour lier des vidéos à une phase");
-  // pendant l'enregistrement de la visite, le micro capte déjà la voix : la vidéo est filmée sans son
-  const f = await filmer(VV.etat !== 'rec');
-  if (f === 'natif') return $('vv-f-vid').click();
-  if (f) ajouterMediasVisite([f]);
-});
 async function ajouterMediasVisite(fichiers) {
   const phase = VV.etat === 'rec' ? VV.idPhase : VV.dernierePhase;
   if (!phase) return toast("Démarrez l'enregistrement pour lier des photos ou vidéos à une phase");
@@ -2439,11 +2399,11 @@ async function ajouterMediasVisite(fichiers) {
       v.prepend(el('img', { src: u, alt: '', class: 'zoomable', onclick: ev => m.video ? window.open(URL.createObjectURL(f), '_blank') : ouvrirPhoto([{ local: u }], 0, ev.currentTarget) }));
     } catch (err) { toast((estVideo(f) ? 'Vidéo' : 'Photo') + ' non ajoutée : ' + err.message, 5000); }
   }
-  $('vv-nbphotos').textContent = VV.nbPhotos ? VV.nbPhotos + ' photo' + (VV.nbPhotos > 1 ? 's' : '') + '/vidéo' + (VV.nbPhotos > 1 ? 's' : '') + ' liée' + (VV.nbPhotos > 1 ? 's' : '') + ' aux phases de cette visite' : '';
+  $('vv-nbphotos').textContent = VV.nbPhotos ? VV.nbPhotos + ' photo' + (VV.nbPhotos > 1 ? 's' : '') + ' liée' + (VV.nbPhotos > 1 ? 's' : '') + ' aux phases de cette visite' : '';
   if (nv + np) toast((nv ? 'Vidéo' : 'Photo') + (nv + np > 1 ? 's liées' : ' liée') + (VV.etat === 'rec' ? ' à la phase en cours' : ' à la dernière phase enregistrée'));
   majVisites(); if (VV.etat === 'arret') envoyerVisites();
 }
-['vv-f-cam', 'vv-f-gal', 'vv-f-vid'].forEach(idf => $(idf).addEventListener('change', e => {
+['vv-f-cam', 'vv-f-gal'].forEach(idf => $(idf).addEventListener('change', e => {
   const fichiers = Array.from(e.target.files || []); e.target.value = '';
   ajouterMediasVisite(fichiers);
 }));
@@ -2764,7 +2724,7 @@ function ficheVisite(jour, ms) {
   com.addEventListener('input', () => { okCom.hidden = com.value.trim() === comInit.trim(); });
 
   // Une carte par phase d'enregistrement
-  const fichierPhoto = el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
+  const fichierPhoto = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
   let phaseCible = null;
   fichierPhoto.addEventListener('change', async e => {
     const fs = Array.from(e.target.files || []); e.target.value = '';
@@ -2814,10 +2774,7 @@ function ficheVisite(jour, ms) {
       !estTranscrit(x) && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrit') : null,
       el('div', { class: 'vv-ph' }, ...vign,
         droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cet enregistrement',
-          onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null,
-        droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Filmer une vidéo pour cet enregistrement',
-          onclick: async () => { phaseCible = x.id; const f = await filmer(true);
-            if (f === 'natif') { fichierPhoto.click(); return; } if (f) ajouterMediasFiche([f]); } }, '🎥 +') : null));
+          onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null));
   };
   const supprimer = droits ? el('button', { type: 'button', class: 'btn danger', onclick: async () => {
     const k = await choix('Supprimer toute la visite du ' + libJour(jour) + ' ?',

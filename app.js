@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v65';
+const VERSION_CODE = 'v69';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -57,21 +57,22 @@ function ecrire(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catc
 // Base locale : « attente » = observations non envoyées ; « photos » = cache des miniatures (id Drive -> image)
 let dbPromesse;
 const baseLocale = () => dbPromesse || (dbPromesse = new Promise((res, rej) => {
-  const r = indexedDB.open('remarques', 2);
+  const r = indexedDB.open('remarques', 3);
   r.onupgradeneeded = () => {
     const d = r.result;
+    if (!d.objectStoreNames.contains('visites')) d.createObjectStore('visites', { keyPath: 'id' });
     if (!d.objectStoreNames.contains('attente')) d.createObjectStore('attente', { keyPath: 'id' });
     if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
   };
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 }));
-const Q = (() => {
+const fileLocale = nom => {
   const tx = async (mode, fn) => {
     const d = await baseLocale();
     return new Promise((res, rej) => {
-      const t = d.transaction('attente', mode);
-      const st = t.objectStore('attente');
+      const t = d.transaction(nom, mode);
+      const st = t.objectStore(nom);
       const req = fn(st);
       t.oncomplete = () => res(req && req.result);
       t.onerror = () => rej(t.error);
@@ -83,7 +84,9 @@ const Q = (() => {
     all: () => tx('readonly', s => s.getAll()),
     count: () => tx('readonly', s => s.count())
   };
-})();
+};
+const Q = fileLocale('attente');        // observations en attente d'envoi
+const QV = fileLocale('visites');       // morceaux de visites vocales en attente d'envoi
 
 // Cache des photos : une miniature ne change jamais une fois enregistrée, on la garde sur l'appareil
 const CachePhotos = (() => {
@@ -273,13 +276,17 @@ function afficher(v, retour) {
   if (v === 'v-liste') etapeFiltres();
   if (v === 'v-rapport') initRapportListes();
   if (v === 'v-reglages') majInfoCache();
+  if (v === 'v-visite') { majVisiteUI(); chargerVisites(); envoyerVisites(); }
+  // Mode « visite vocale » : écran épuré (sans la barre du bas ni l'inspection classique)
+  document.body.classList.toggle('mode-vocal', v === 'v-visite');
+  if (v === 'v-visite') ecrire('rc_mode', 'vocal'); else if (cur === 'v-visite') ecrire('rc_mode', '');
   window.scrollTo(0, 0);
   majRetour();
 }
 function majRetour() {
   const b = $('btn-retour'); if (!b) return;
   const listeRes = $('v-liste').classList.contains('on') && !$('l-resultats').hidden;
-  b.hidden = !S.user || (!S.pile.length && !listeRes && $('modal').hidden);
+  b.hidden = !S.user || (!S.pile.length && !listeRes && $('modal').hidden) || ($('v-visite').classList.contains('on') && $('modal').hidden);
 }
 // ← Retour : ferme la fenêtre ouverte, sinon revient à l'étape ou à l'écran précédent
 $('btn-retour').addEventListener('click', async () => {
@@ -603,6 +610,7 @@ document.querySelectorAll('.btn.mic').forEach(b => b.addEventListener('click', a
 // sans opts : champs « obs » / « act » de l'écran de saisie
 async function demarrerEnregistrement(champ, opts) {
   opts = opts || {};
+  if (typeof VV !== 'undefined' && VV.etat === 'rec') return toast('Une visite vocale est en cours : mettez-la en pause pour dicter', 4000);
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast("Ce navigateur ne permet pas l'enregistrement vocal");
   let flux;
   try { flux = await navigator.mediaDevices.getUserMedia({ audio: true }); }
@@ -2111,6 +2119,12 @@ $('btn-home').addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 $('btn-actualiser').addEventListener('click', async () => {
   if (!(await quitterSaisie())) return;
+  if (typeof VV !== 'undefined' && VV.etat !== 'arret') {
+    const k = await choix('Visite vocale en cours', "Actualiser arrêterait l'enregistrement. Le terminer maintenant (rien n'est perdu) ?",
+      [{ k: 'fin', l: '■ Terminer la visite et actualiser', cls: 'primary' }, { k: null, l: 'Annuler' }]);
+    if (!k) return;
+    terminerVisite(); await new Promise(r => setTimeout(r, 1500));
+  }
   if (!navigator.onLine) return toast('Pas de réseau : actualisation impossible pour le moment');
   if (Rec.actif) await arreterEnregistrement();
   toast('Actualisation…');
@@ -2228,3 +2242,305 @@ $('btn-vider-cache').addEventListener('click', async () => {
   if (S.user) { ping(false); chargerReferentiel(); synchroniser(); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
+
+/* ======================================================================
+   VISITE VOCALE : enregistrement continu de toute une visite (pause / reprise / fin)
+   Une visite = la journée. Morceaux de 5 min au plus, envoyés en arrière-plan.
+   La transcription (mot à mot ou résumé) se lance plus tard, en lot.
+   ====================================================================== */
+const VV = { idPhase: null, dernierePhase: null, photosPhase: {}, nbPhotos: 0, etat: 'arret', flux: null, rec: null, morceaux: [], debut: 0, cumul: 0, coupe: null, chrono: null, verrou: null, ctx: null, ana: null };
+VV.dureeMorceau = 5 * 60 * 1000;     // morceaux de 5 min au plus (envois légers)
+const jourDe = d => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+const mmss = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+const tempsVisite = () => (VV.cumul + (VV.etat === 'rec' ? Date.now() - VV.debut : 0)) / 1000;
+
+async function garderEcranAllume(oui) {
+  try {
+    if (oui && 'wakeLock' in navigator && !VV.verrou) { VV.verrou = await navigator.wakeLock.request('screen'); VV.verrou.addEventListener('release', () => { VV.verrou = null; }); }
+    if (!oui && VV.verrou) { await VV.verrou.release(); VV.verrou = null; }
+  } catch (e) { }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && VV.etat === 'rec') garderEcranAllume(true); });
+
+function majVisiteUI() {
+  const e = VV.etat;
+  $('vv-start').hidden = e !== 'arret'; $('vv-pause').hidden = e !== 'rec';
+  $('vv-reprendre').hidden = e !== 'pause'; $('vv-fin').hidden = e === 'arret';
+  $('vv-photos').hidden = e === 'arret' && !VV.dernierePhase;
+  $('vv-etat').textContent = e === 'rec' ? '● Enregistrement en cours' : e === 'pause' ? '⏸ En pause' : 'Prêt à enregistrer';
+  $('vv-etat').className = 'vv-etat ' + e;
+  $('vv-chrono').textContent = mmss(tempsVisite());
+  const ind = $('vv-ind');
+  ind.hidden = e === 'arret';
+  ind.className = e === 'rec' ? 'rec' : 'pause';
+  ind.textContent = (e === 'rec' ? '● ' : '⏸ ') + mmss(tempsVisite());
+}
+function niveauVisite() {
+  if (!VV.ana) return;
+  const buf = new Uint8Array(VV.ana.fftSize); VV.ana.getByteTimeDomainData(buf);
+  let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+  $('vv-niveau').firstElementChild.style.width = (VV.etat === 'rec' ? Math.min(100, m / 128 * 260) : 0) + '%';
+}
+
+function nouveauMorceau() {
+  const mime = mimeAudio();
+  const rec = new MediaRecorder(VV.flux, Object.assign({ audioBitsPerSecond: 32000 }, mime ? { mimeType: mime } : {}));
+  const morceaux = [], debut = Date.now(), id = uid();
+  VV.idPhase = id;                                    // identifiant de la phase : les photos prises pendant celle-ci y sont liées
+  rec.ondataavailable = ev => { if (ev.data && ev.data.size) morceaux.push(ev.data); };
+  rec.onstop = () => {
+    const blob = new Blob(morceaux, { type: rec.mimeType || mime || 'audio/webm' });
+    const duree = (Date.now() - debut) / 1000;
+    VV.dernierePhase = id;
+    if (blob.size && (duree >= 2 || VV.photosPhase[id])) garderMorceau(blob, debut, duree, id);
+  };
+  rec.start(1000);
+  VV.rec = rec; VV.debut = debut;
+  clearTimeout(VV.coupe);
+  VV.coupe = setTimeout(() => { if (VV.etat === 'rec') { VV.cumul += Date.now() - VV.debut; VV.rec.stop(); nouveauMorceau(); } }, VV.dureeMorceau);
+}
+async function garderMorceau(blob, debut, duree, id) {
+  const m = { id: id || uid(), visite: jourDe(debut), debut: new Date(debut).toISOString(), duree: Math.round(duree), langue: S.langue || 'fr',
+    audio: { data: await blobVersB64(blob), mime: blob.type } };
+  try { await QV.put(m); } catch (e) { toast("Morceau non gardé sur l'appareil : " + e.message, 5000); return; }
+  majVisites(); envoyerVisites();
+}
+
+async function demarrerVisite() {
+  if (Rec.actif) return toast("Une dictée est en cours : terminez-la d'abord");
+  if (!navigator.mediaDevices || !window.MediaRecorder) return toast("Ce navigateur ne permet pas l'enregistrement vocal");
+  try { VV.flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { return toast('Accès au micro refusé. Autorisez le micro dans les réglages du navigateur.', 4500); }
+  try {
+    VV.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    VV.ana = VV.ctx.createAnalyser(); VV.ana.fftSize = 512; VV.ctx.createMediaStreamSource(VV.flux).connect(VV.ana);
+  } catch (e) { VV.ana = null; }
+  VV.cumul = 0; VV.etat = 'rec'; VV.nbPhotos = 0; $('vv-vignettes').innerHTML = ''; $('vv-nbphotos').textContent = '';
+  nouveauMorceau(); garderEcranAllume(true);
+  clearInterval(VV.chrono); VV.chrono = setInterval(() => { majVisiteUI(); niveauVisite(); }, 250);
+  majVisiteUI();
+}
+function pauseVisite() {
+  if (VV.etat !== 'rec') return;
+  VV.cumul += Date.now() - VV.debut; VV.etat = 'pause';
+  clearTimeout(VV.coupe); VV.rec.stop();              // le morceau en cours est gardé
+  garderEcranAllume(false); majVisiteUI();
+}
+function reprendreVisite() {
+  if (VV.etat !== 'pause') return;
+  VV.etat = 'rec'; nouveauMorceau(); garderEcranAllume(true); majVisiteUI();
+}
+function terminerVisite() {
+  if (VV.etat === 'arret') return;
+  const total = tempsVisite();
+  if (VV.etat === 'rec') { clearTimeout(VV.coupe); VV.rec.stop(); }
+  VV.etat = 'arret';
+  setTimeout(() => { if (VV.flux) VV.flux.getTracks().forEach(t => t.stop()); VV.flux = null; try { VV.ctx && VV.ctx.close(); } catch (e) { } VV.ana = null; }, 400);
+  clearInterval(VV.chrono); garderEcranAllume(false);
+  VV.cumul = 0; majVisiteUI();
+  toast('Visite enregistrée (' + mmss(total) + '). Envoi en arrière-plan ; transcription quand vous le voudrez.', 5000);
+}
+// Photos liées à la phase d'enregistrement en cours (ou à la dernière phase, pendant une pause)
+$('vv-photo').addEventListener('click', () => $('vv-f-cam').click());
+$('vv-galerie').addEventListener('click', () => $('vv-f-gal').click());
+['vv-f-cam', 'vv-f-gal'].forEach(idf => $(idf).addEventListener('change', async e => {
+  const fichiers = Array.from(e.target.files || []); e.target.value = '';
+  const phase = VV.etat === 'rec' ? VV.idPhase : VV.dernierePhase;
+  if (!phase) return toast("Démarrez l'enregistrement pour lier des photos à une phase");
+  for (const f of fichiers) {
+    try {
+      const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
+      await QV.put({ id: uid(), type: 'photo', morceau: phase, visite: jourDe(Date.now()), quand: new Date().toISOString(),
+        full: await blobVersB64(full), mini: await blobVersB64(mini) });
+      VV.photosPhase[phase] = (VV.photosPhase[phase] || 0) + 1; VV.nbPhotos++;
+      const v = $('vv-vignettes'), u = URL.createObjectURL(mini);
+      v.prepend(el('img', { src: u, alt: '', class: 'zoomable', onclick: ev => ouvrirPhoto([{ local: u }], 0, ev.currentTarget) }));
+    } catch (err) { toast('Photo illisible : ' + err.message); }
+  }
+  $('vv-nbphotos').textContent = VV.nbPhotos ? VV.nbPhotos + ' photo' + (VV.nbPhotos > 1 ? 's' : '') + ' liée' + (VV.nbPhotos > 1 ? 's' : '') + ' aux phases de cette visite' : '';
+  toast(VV.etat === 'rec' ? 'Photo liée à la phase en cours' : 'Photo liée à la dernière phase enregistrée');
+  majVisites(); if (VV.etat === 'arret') envoyerVisites();
+}));
+$('vv-start').addEventListener('click', demarrerVisite);
+$('vv-pause').addEventListener('click', pauseVisite);
+$('vv-reprendre').addEventListener('click', reprendreVisite);
+$('vv-fin').addEventListener('click', terminerVisite);
+$('vv-ind').addEventListener('click', () => afficher('v-visite'));
+$('btn-visite').addEventListener('click', async () => { if (!(await quitterSaisie())) return; afficher('v-visite'); });
+// Retour à l'inspection classique (choix de l'ouvrage)
+$('vv-classique').addEventListener('click', () => { S.pile = []; afficher('v-zone'); });
+window.addEventListener('beforeunload', e => { if (VV.etat !== 'arret') { e.preventDefault(); e.returnValue = ''; } });
+
+// Envoi des morceaux (arrière-plan, dès qu'il y a du réseau)
+let envoiVisitesEnCours = false;
+async function envoyerVisites() {
+  if (envoiVisitesEnCours || !navigator.onLine || !S.user) return;
+  envoiVisitesEnCours = true;
+  try {
+    const items = await QV.all();
+    const sons = items.filter(x => x.type !== 'photo').sort((a, b) => a.debut.localeCompare(b.debut));
+    for (const m of sons) { await api('visite_save', { morceau: m }); await QV.del(m.id); majVisites(); }
+    // Photos ensuite (leur phase doit déjà être sur le serveur) ; une phase encore en cours d'enregistrement attend
+    for (const ph of items.filter(x => x.type === 'photo').sort((a, b) => a.quand.localeCompare(b.quand))) {
+      if (ph.morceau === VV.idPhase && VV.etat === 'rec') continue;
+      try { await api('visite_photo', { photo: ph }); await QV.del(ph.id); majVisites(); }
+      catch (e) { if (!/PHASE_ABSENTE/.test(e.message)) throw e; }
+    }
+  } catch (e) { /* nouvel essai au prochain passage */ }
+  finally { envoiVisitesEnCours = false; }
+  if ($('v-visite').classList.contains('on')) chargerVisites();
+}
+window.addEventListener('online', () => envoyerVisites());
+setInterval(() => { if (navigator.onLine) envoyerVisites(); }, 60000);
+
+// Liste des visites (serveur + morceaux encore sur l'appareil)
+S.visites = lire('rc_visites', []);
+async function chargerVisites() {
+  if (navigator.onLine && S.user) {
+    try { const r = await api('visites_list', { jours: 120 }); S.visites = r.morceaux || []; ecrire('rc_visites', S.visites); }
+    catch (e) { $('vv-trinfo').textContent = 'Liste non mise à jour : ' + e.message; }
+  }
+  majVisites();
+}
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const libJour = j => { const d = new Date(j + 'T12:00:00'); return isNaN(d) ? j : JOURS[d.getDay()] + ' ' + j.split('-').reverse().join('/'); };
+async function majVisites() {
+  if (!$('vv-liste')) return;
+  let locaux = [], photosLocales = 0; try { locaux = await QV.all(); } catch (e) { }
+  photosLocales = locaux.filter(x => x.type === 'photo').length; locaux = locaux.filter(x => x.type !== 'photo');
+  const tous = S.visites.concat(locaux.filter(l => !S.visites.some(v => v.id === l.id))
+    .map(l => ({ id: l.id, visite: l.visite, debut: l.debut, duree: l.duree / 60, inspecteur: S.user ? S.user.nom : '', local: true })));
+  const mode = $('vv-mode').value;
+  const nonTr = tous.filter(x => !x.local && !x[mode]).length, attente = tous.filter(x => x.local).length;
+  $('vv-transcrire').textContent = nonTr ? 'Transcrire (' + nonTr + ')' : 'Rien à transcrire';
+  $('vv-transcrire').disabled = !nonTr;
+  $('vv-jour').textContent = 'du ' + libJour(jourDe(Date.now()));
+  const q = motsCles();
+  const par = {}; tous.filter(x => !q.length || correspond(x, q)).forEach(x => { (par[x.visite] = par[x.visite] || []).push(x); });
+  const jours = Object.keys(par).sort().reverse();
+  const L = $('vv-liste'); L.innerHTML = '';
+  if (attente || photosLocales) L.append(el('p', { class: 'muted small' }, [attente ? attente + ' phase' + (attente > 1 ? 's' : '') : '',
+    photosLocales ? photosLocales + ' photo' + (photosLocales > 1 ? 's' : '') : ''].filter(Boolean).join(' et ') + ' en attente d\'envoi (envoi automatique avec du réseau)'));
+  if (!jours.length) { L.append(el('p', { class: 'muted center' }, q.length ? 'Aucune visite ne contient ces mots-clés.' : 'Aucune visite vocale enregistrée.')); return; }
+  jours.forEach(j => {
+    const ms = par[j].sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+    const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
+    const mot = ms.filter(x => x.motamot).length, res = ms.filter(x => x.resume).length;
+    const nbPh = ms.reduce((s, x) => s + (x.miniIds || []).length, 0);
+    L.append(el('div', { class: 'item vv-item', onclick: () => ficheVisite(j, ms) },
+      el('div', { class: 'corps' },
+        el('div', { class: 'h' }, el('span', {}, libJour(j)), el('span', { class: 'muted small' }, ms.length + ' enreg. · ' + mmss(min * 60))),
+        el('div', { class: 'muted small' }, (nbPh ? '📷 ' + nbPh + ' · ' : '') + 'Mot à mot : ' + mot + '/' + ms.length + ' · Résumé : ' + res + '/' + ms.length +
+          (ms.some(x => x.local) ? ' · en attente d\'envoi' : '') + (ms.some(x => x.erreur && !x[mode]) ? ' · ⚠ erreur de transcription' : '')))));
+  });
+}
+$('vv-mode').addEventListener('change', majVisites);
+// Recherche par mots-clés (tous les mots, sans tenir compte des accents ni des majuscules)
+const motsCles = () => norm($('vr-q').value).split(/\s+/).filter(Boolean);
+const correspond = (x, q) => { const t = norm([x.motamot, x.resume, x.inspecteur].join(' ')); return q.every(m => t.indexOf(m) >= 0); };
+$('vr-q').addEventListener('input', majVisites);
+(() => { const a = new Date(), d = new Date(Date.now() - 29 * 86400000); $('vr-du').value = jourDe(d); $('vr-au').value = jourDe(a); })();
+// Rapport PDF des visites vocales
+$('vr-pdf').addEventListener('click', async () => {
+  let du = $('vr-du').value, au = $('vr-au').value || du;
+  if (!du) return toast('Choisissez une date de début');
+  if (au < du) { const t = du; du = au; au = t; }
+  const info = $('vr-info'), out = $('vr-out'), contenu = $('vr-contenu').value, q = motsCles();
+  out.innerHTML = ''; info.textContent = 'Préparation…';
+  if (navigator.onLine) await chargerVisites();
+  const avecPhotos = $('vr-photos').checked;
+  const pts = (x, cle, photos) => {
+    const t = String(x[cle] || '').trim(); if (!t) return [];
+    let lignes = cle === 'resume' && /^\s*[-–•]/m.test(t) ? t.split(/\n+/).map(l => l.trim()).filter(Boolean) : [t];
+    if (q.length) lignes = lignes.filter(l => q.every(m => norm(l).indexOf(m) >= 0));   // avec mots-clés : seuls les passages qui les contiennent
+    const p = lignes.map(l => ({ t: l }));
+    if (photos && avecPhotos && p.length && (x.miniIds || []).length) p[p.length - 1].photos = x.miniIds.map((id, k) => ({ id, url: (x.photos || [])[k] || '' }));
+    return p;
+  };
+  const par = {};
+  S.visites.filter(x => x.visite >= du && x.visite <= au).forEach(x => { (par[x.visite] = par[x.visite] || []).push(x); });
+  const jours = Object.keys(par).sort().map(j => {
+    const ms = par[j].sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+    const blocs = [];
+    if (contenu !== 'motamot') { const p = ms.flatMap(x => pts(x, 'resume', true)); if (p.length) blocs.push({ titre: 'Résumé', points: p }); }
+    if (contenu !== 'resume') { const p = ms.flatMap(x => pts(x, 'motamot', !blocs.length)); if (p.length) blocs.push({ titre: 'Mot à mot', points: p }); }
+    const insp = Array.from(new Set(ms.map(x => x.inspecteur).filter(Boolean))).join(', ');
+    const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
+    return { titre: 'Visite du ' + libJour(j), infos: [insp, mmss(min * 60)].filter(Boolean).join(' · '), blocs };
+  }).filter(j => j.blocs.length);
+  if (!jours.length) { info.textContent = ''; return toast(q.length ? 'Aucun passage transcrit ne contient ces mots-clés sur cette période' : 'Aucune visite transcrite sur cette période', 4500); }
+  let policeArabe = null;
+  if (jours.some(j => j.blocs.some(b => b.points.some(p => /[\u0600-\u06FF]/.test(p.t))))) { try { policeArabe = await chargerPoliceArabe(); } catch (e) { } }
+  // Miniatures des photos liées aux phases (cache de l'appareil, sinon serveur)
+  let images = {};
+  const idsPh = jours.flatMap(j => j.blocs.flatMap(b => b.points.flatMap(p => (p.photos || []).map(x => x.id))));
+  if (idsPh.length) { try { images = (await obtenirImages(Array.from(new Set(idsPh)), t => { info.textContent = t; })).images; } catch (e) { } }
+  jours.forEach(j => j.blocs.forEach(b => b.points.forEach(p => { (p.photos || []).forEach(x => { x.src = images[x.id]; }); })));
+  const doc = window.construireRapportVisites(window.jspdf.jsPDF, jours, { du, au, motsCles: $('vr-q').value.trim(), policeArabe, auteur: S.user.nom });
+  const nom = ('Visites_vocales_' + du + (au !== du ? '_au_' + au : '') + (q.length ? '_' + q.join('_') : '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\-]+/g, '_') + '.pdf';
+  const blob = doc.output('blob'), url = URL.createObjectURL(blob);
+  info.textContent = jours.length + ' visite(s) — ' + doc.internal.getNumberOfPages() + ' page(s)';
+  out.append(el('a', { class: 'btn primary', href: url, download: nom, target: '_blank' }, 'Ouvrir / télécharger'));
+  const fichier = new File([blob], nom, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [fichier] })) out.append(el('button', { class: 'btn', onclick: () => navigator.share({ files: [fichier], title: nom }).catch(() => { }) }, 'Partager'));
+});
+
+function ficheVisite(jour, ms) {
+  // Un tiret et un retour à la ligne pour chaque phase d'enregistrement (entre deux pauses), sans indication d'heure ;
+  // les photos d'une phase s'affichent sous son texte (dans le premier bloc seulement)
+  const phase = t => String(t || '').trim().replace(/^[-–•]\s*/, '');
+  const txt = (x, cle) => cle === 'resume' && /^\s*[-–•]/m.test(x[cle]) ? String(x[cle]).trim() : '- ' + phase(x[cle]);
+  const texte = cle => ms.filter(x => x[cle]).map(x => txt(x, cle)).join('\n');
+  const vignettes = x => (x.miniIds || []).length ? el('div', { class: 'vv-ph' }, ...x.miniIds.map((id, k) =>
+    el('img', { src: vignette(id, VIGN), alt: '', class: 'zoomable', loading: 'lazy',
+      onclick: ev => ouvrirPhoto(x.miniIds.map(i => ({ distant: i })), k, ev.currentTarget) }))) : null;
+  let premier = true;
+  const bloc = (cle, titre) => {
+    if (!ms.some(x => x[cle])) return null;
+    const avecPhotos = premier; premier = false;
+    return el('div', {},
+      el('div', { class: 'grp row between' }, el('span', {}, titre), el('button', { type: 'button', class: 'btn small', onclick: async () => {
+        try { await navigator.clipboard.writeText(texte(cle)); toast('Texte copié'); } catch (e) { toast('Copie impossible'); } } }, '📋 Copier')),
+      el('div', { class: 'ro vv-texte', dir: 'auto' }, ...ms.filter(x => x[cle] || (avecPhotos && (x.miniIds || []).length)).map(x =>
+        el('div', { class: 'vv-phase' }, x[cle] ? el('div', {}, txt(x, cle)) : el('div', { class: 'muted small' }, '- (phase pas encore transcrite)'),
+          avecPhotos ? vignettes(x) : null))));
+  };
+  const nonTr = ms.filter(x => !x.local && !x.motamot && !x.resume).length, local = ms.filter(x => x.local).length;
+  const sons = ms.filter(x => x.audio);
+  const blocs = [bloc('resume', 'Résumé'), bloc('motamot', 'Mot à mot')];
+  if (premier && ms.some(x => (x.miniIds || []).length))        // rien de transcrit : les photos seules, par phase
+    blocs.push(el('div', {}, el('div', { class: 'grp' }, 'Photos'), ...ms.filter(x => (x.miniIds || []).length).map((x, k) =>
+      el('div', { class: 'vv-phase' }, el('div', { class: 'muted small' }, 'Phase ' + (ms.indexOf(x) + 1)), vignettes(x)))));
+  ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)), ...blocs,
+    nonTr || local ? el('p', { class: 'muted small' }, [nonTr ? nonTr + ' phase(s) pas encore transcrite(s)' : '', local ? local + ' en attente d\'envoi' : ''].filter(Boolean).join(' · ')) : null,
+    ms.some(x => x.erreur && !x.motamot && !x.resume) ? el('p', { class: 'muted small' }, '⚠ ' + ms.find(x => x.erreur).erreur) : null,
+    sons.length ? el('div', { class: 'vv-sons' }, el('span', { class: 'muted small' }, 'Écouter : '),
+      ...sons.map((x, k) => el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ ' + (k + 1)))) : null,
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour')));
+}
+
+// Transcription en lot de tous les enregistrements non encore transcrits (mode choisi dans la liste déroulante)
+$('vv-transcrire').addEventListener('click', async () => {
+  if (!navigator.onLine) return toast('La transcription nécessite une connexion réseau');
+  const mode = $('vv-mode').value, b = $('vv-transcrire'), info = $('vv-trinfo');
+  b.disabled = true;
+  try {
+    await envoyerVisites();
+    let total = 0;
+    for (let tour = 0; tour < 30; tour++) {
+      info.textContent = 'Transcription ' + (mode === 'resume' ? 'en résumé' : 'mot à mot') + ' en cours… ' + (total ? total + ' fait' + (total > 1 ? 's' : '') : '') + ' (gardez l\'application ouverte)';
+      const r = await api('visites_transcribe', { mode });
+      total += r.faits;
+      if (!r.restants || !r.faits) {
+        info.textContent = total + ' enregistrement' + (total > 1 ? 's' : '') + ' transcrit' + (total > 1 ? 's' : '') +
+          (r.restants ? ' — ' + r.restants + ' en échec (voir la colonne Erreur du Google Sheet), réessayez plus tard' : '.');
+        break;
+      }
+    }
+  } catch (e) { info.textContent = 'Transcription interrompue : ' + e.message; }
+  b.disabled = false;
+  chargerVisites();
+});
+$('vv-langue').append(selecteurLangue());
+// L'application rouvre dans le mode utilisé en dernier (visite vocale ou inspection classique)
+if (S.user && lire('rc_mode', '') === 'vocal') afficher('v-visite');

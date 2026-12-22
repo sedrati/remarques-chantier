@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=65">
+<link rel="stylesheet" href="style.css?v=69">
 </head>
 <body>
 
@@ -22,6 +22,7 @@
     </button>
     <div class="title">Suivi chantier</div>
   </div>
+  <button id="vv-ind" type="button" title="Visite vocale en cours" hidden></button>
   <div id="net" class="pill"></div>
 </header>
 
@@ -75,9 +76,69 @@
 
   <!-- ============ CHOIX DE L'OUVRAGE ============ -->
   <section id="v-zone" class="view">
+    <button id="btn-visite" type="button" class="btn big vv-acces">🎙 Visite vocale <span class="muted small">— tout enregistrer, sans saisie</span></button>
     <h2>Quel ouvrage inspectez-vous ?</h2>
     <div id="z-groupes"></div>
     <p id="z-vide" class="muted center" hidden>Listes non chargées : connectez-vous puis « Recharger les listes » dans Réglages.</p>
+  </section>
+
+  <!-- ============ VISITE VOCALE ============ -->
+  <section id="v-visite" class="view">
+    <button id="vv-classique" type="button" class="btn vv-classique">← Inspection classique (ouvrage, intervenants, photos)</button>
+    <h2>Visite vocale <span id="vv-jour" class="muted small"></span></h2>
+    <div class="card vv-rec">
+      <div id="vv-etat" class="vv-etat">Prêt à enregistrer</div>
+      <div id="vv-chrono" class="vv-chrono">0:00</div>
+      <div id="vv-niveau" class="vv-niveau"><i></i></div>
+      <div class="vv-btns">
+        <button id="vv-start" type="button" class="btn primary big">● Démarrer</button>
+        <button id="vv-pause" type="button" class="btn big" hidden>⏸ Pause</button>
+        <button id="vv-reprendre" type="button" class="btn primary big" hidden>● Reprendre</button>
+        <button id="vv-fin" type="button" class="btn danger big" hidden>■ Terminer</button>
+      </div>
+      <div id="vv-photos" class="vv-photos" hidden>
+        <button id="vv-photo" type="button" class="btn">📷 Photo</button>
+        <button id="vv-galerie" type="button" class="btn">🖼 Galerie</button>
+        <input id="vv-f-cam" type="file" accept="image/*" capture="environment" hidden>
+        <input id="vv-f-gal" type="file" accept="image/*" multiple hidden>
+        <div id="vv-nbphotos" class="muted small"></div>
+        <div id="vv-vignettes" class="vv-ph"></div>
+      </div>
+      <p class="muted small">Parlez librement en citant l'ouvrage, le niveau et l'intervenant. Tous les enregistrements de la journée forment une seule visite.
+        L'écran reste allumé pendant l'enregistrement ; sur iPhone, ne verrouillez pas le téléphone et ne quittez pas l'application.</p>
+      <div id="vv-langue"></div>
+    </div>
+    <div class="card">
+      <div class="lbl">Transcription des enregistrements non encore transcrits</div>
+      <div class="row">
+        <select id="vv-mode" class="f1">
+          <option value="motamot">Mot à mot</option>
+          <option value="resume">Résumé (compte rendu par point)</option>
+        </select>
+        <button id="vv-transcrire" type="button" class="btn primary">Transcrire</button>
+      </div>
+      <p id="vv-trinfo" class="muted small"></p>
+    </div>
+    <div class="card">
+      <div class="lbl">Rapport PDF des visites vocales</div>
+      <div class="row">
+        <label class="f1">Du<input id="vr-du" type="date"></label>
+        <label class="f1">Au<input id="vr-au" type="date"></label>
+      </div>
+      <label>Contenu<select id="vr-contenu">
+        <option value="resume">Résumé</option>
+        <option value="motamot">Mot à mot</option>
+        <option value="les2">Résumé + mot à mot</option>
+      </select></label>
+      <label class="check"><input id="vr-photos" type="checkbox" checked> Inclure les photos</label>
+      <label>Recherche par mots-clés <span class="muted">(facultatif)</span>
+        <input id="vr-q" type="search" placeholder="ex. fissure TIGRE bloc C" autocomplete="off"></label>
+      <button id="vr-pdf" type="button" class="btn primary">📄 Générer le PDF</button>
+      <p id="vr-info" class="muted small"></p>
+      <div id="vr-out" class="row"></div>
+    </div>
+    <h3>Visites enregistrées</h3>
+    <div id="vv-liste"></div>
   </section>
 
   <!-- ============ SAISIE ============ -->
@@ -265,10 +326,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=65"></script>
-<script src="config.js?v=65"></script>
-<script src="lib/jspdf.umd.min.js?v=65"></script>
-<script src="report.js?v=65"></script>
-<script src="app.js?v=65"></script>
+<script src="version.js?v=69"></script>
+<script src="config.js?v=69"></script>
+<script src="lib/jspdf.umd.min.js?v=69"></script>
+<script src="report.js?v=69"></script>
+<script src="app.js?v=69"></script>
 </body>
 </html>

@@ -375,6 +375,92 @@
     return doc;
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { construireRapport };
-  else g.construireRapport = construireRapport;
+
+  /* Rapport des visites vocales : une partie par journée, résumé et/ou mot à mot, un tiret par phase */
+  function construireRapportVisites(jsPDF, jours, opt) {
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    const PW = 210, PH = 297, M = 15, W = PW - 2 * M, HAUT = 24, BAS = PH - 16;
+    const NOIR = [20, 24, 32], GRIS = [95, 100, 110], NAVY = [31, 42, 68];
+    const ARABE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+    let y = HAUT, arabeOk = false;
+    if (opt.policeArabe) { try { doc.addFileToVFS('naskh.ttf', opt.policeArabe); doc.addFont('naskh.ttf', 'naskh', 'normal'); arabeOk = true; } catch (e) { } }
+    const fr = s => { const p = String(s || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s; };
+    const police = (st, t) => { doc.setFont('helvetica', st); doc.setFontSize(t); };
+    const couleur = c => doc.setTextColor(c[0], c[1], c[2]);
+    const place = h => { if (y + h > BAS) { doc.addPage(); y = HAUT; } };
+    const lh = 9.5 * 0.3528 * 1.25;
+    // Paragraphe justifié précédé d'un tiret (texte arabe : aligné à droite, police arabe)
+    function paragraphe(t, x, larg) {
+      t = String(t || '').replace(/^\s*[-–•]\s*/, '').trim(); if (!t) return;
+      const IM = 4;
+      if (arabeOk && ARABE.test(t)) {
+        doc.setFont('naskh', 'normal'); doc.setFontSize(9.5 * 1.15); couleur(NOIR);
+        const lignes = doc.splitTextToSize(t, larg - IM);
+        lignes.forEach((l, k) => { place(lh * 1.12);   // texte arabe : tiret à droite, lecture de droite à gauche
+          if (k === 0) { police('bold', 9.5); doc.text('–', x + larg, y + lh * 0.75, { align: 'right' }); doc.setFont('naskh', 'normal'); doc.setFontSize(9.5 * 1.15); }
+          doc.text(String(l).trim(), x + larg - IM, y + lh * 0.75, { align: 'right' }); y += lh * 1.12; });
+        y += 1.2; return;
+      }
+      police('normal', 9.5); couleur(NOIR);
+      const lignes = doc.splitTextToSize(t, larg - IM);
+      lignes.forEach((ligne, k) => {
+        place(lh);
+        if (k === 0) { police('bold', 9.5); doc.text('–', x, y + lh * 0.75); police('normal', 9.5); }
+        const mots = String(ligne).trim().split(/\s+/);
+        if (k === lignes.length - 1 || mots.length < 2) doc.text(mots.join(' '), x + IM, y + lh * 0.75);
+        else {
+          const lm = mots.reduce((s, m) => s + doc.getTextWidth(m), 0), esp = (larg - IM - lm) / (mots.length - 1);
+          let cx = x + IM; mots.forEach(m => { doc.text(m, cx, y + lh * 0.75); cx += doc.getTextWidth(m) + esp; });
+        }
+        y += lh;
+      });
+      y += 1.2;
+    }
+    const periode = 'Visites vocales du ' + fr(opt.du) + ' au ' + fr(opt.au);
+    police('bold', 15); couleur(NAVY); doc.text(periode, M, y + 5); y += 9;
+    if (opt.motsCles) { police('normal', 9.5); couleur(GRIS); doc.text('Mots-clés : ' + opt.motsCles, M, y + 3); y += 6; }
+    y += 2;
+    jours.forEach(j => {
+      place(30);
+      police('bold', 12); couleur(NAVY); doc.text(j.titre, M, y + 4.6);
+      police('normal', 8.5); couleur(GRIS); doc.text(j.infos, PW - M, y + 4.6, { align: 'right' });
+      doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.5); doc.line(M, y + 6.4, PW - M, y + 6.4); y += 10;
+      j.blocs.forEach(b => {
+        place(14);
+        police('bold', 9); couleur(NAVY); doc.text(b.titre, M + 3, y + 3); y += 5;
+        b.points.forEach(p => {
+          paragraphe(typeof p === 'string' ? p : p.t, M + 3, W - 3);
+          // photos de la phase : rangée de vignettes cliquables (photo en pleine résolution)
+          const ph = (p.photos || []).filter(x => x.src).map(x => { try { const d = doc.getImageProperties(x.src); return Object.assign({ rw: d.width, rh: d.height }, x); } catch (e) { return null; } }).filter(Boolean);
+          if (!ph.length) return;
+          const H = 30; let x = M + 7;
+          place(H + 3);
+          ph.forEach(im => {
+            const w = im.rw / im.rh * H;
+            if (x + w > PW - M) { y += H + 2; place(H + 3); x = M + 7; }
+            try { doc.addImage(im.src, 'JPEG', x, y, w, H, undefined, 'FAST'); } catch (e) { }
+            if (im.url) doc.link(x, y, w, H, { url: im.url });
+            doc.setDrawColor(190, 196, 208); doc.setLineWidth(0.2); doc.rect(x, y, w, H);
+            x += w + 2;
+          });
+          y += H + 3;
+        });
+        y += 2;
+      });
+      y += 3;
+    });
+    const n = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= n; i++) {
+      doc.setPage(i);
+      police('normal', 8.5); couleur(GRIS); doc.text(periode, PW - M, 11, { align: 'right' });
+      doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.4); doc.line(M, 13.5, PW - M, 13.5);
+      doc.setDrawColor(200, 204, 212); doc.setLineWidth(0.2); doc.line(M, PH - 12, PW - M, PH - 12);
+      police('bold', 9); couleur(NOIR); doc.text('Page ' + i + ' / ' + n, PW - M, PH - 7.5, { align: 'right' });
+    }
+    doc.setProperties({ title: periode, author: opt.auteur || '' });
+    return doc;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = { construireRapport, construireRapportVisites };
+  else { g.construireRapport = construireRapport; g.construireRapportVisites = construireRapportVisites; }
 })(this);

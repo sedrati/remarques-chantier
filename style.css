@@ -221,3 +221,37 @@ button.wa:active{background:#e7f9ee}
 .grp-ouv .nb,.grp-date .nb{font-weight:400;font-size:12px;color:var(--muted)}
 #liste .item{margin-left:10px}
 .item .txt.act{color:var(--txt);opacity:.85}
+
+/* Visite vocale */
+.vv-acces{width:100%;margin:0 0 12px;border:2px solid var(--accent);background:#fff7f0;text-align:left}
+.vv-rec{text-align:center}
+.vv-etat{font-weight:700;color:var(--muted)}
+.vv-etat.rec{color:#c62828}
+.vv-chrono{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;margin:6px 0;color:var(--navy)}
+.vv-niveau{height:8px;border-radius:4px;background:#eceff3;overflow:hidden;margin:0 0 12px}
+.vv-niveau i{display:block;height:100%;width:0;background:#2e7d32;transition:width .2s}
+.vv-btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:8px}
+.vv-btns .btn{flex:1;min-width:130px}
+.vv-item .h{display:flex;justify-content:space-between;font-weight:600}
+.vv-morceau{border-top:1px solid var(--line);padding:8px 0}
+.vv-morceau .h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vv-morceau .ro{white-space:pre-wrap}
+#vv-ind{flex:none;border:0;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;font-weight:700;color:#fff;background:#c62828;margin-right:6px;cursor:pointer;font-variant-numeric:tabular-nums}
+#vv-ind.pause{background:#8a6d00}
+#vv-ind[hidden]{display:none}
+
+/* Mode visite vocale : écran épuré */
+body.mode-vocal #nav{display:none}
+body.mode-vocal main{padding-bottom:24px}
+body.mode-vocal #vv-ind{display:none}
+.vv-classique{width:100%;margin:0 0 10px;text-align:left}
+.vv-texte{white-space:pre-wrap;line-height:1.5}
+.vv-sons{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+.grp.row.between{display:flex;justify-content:space-between;align-items:center}
+
+.vv-photos{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin:4px 0 10px}
+.vv-photos #vv-nbphotos{width:100%}
+.vv-ph{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.vv-photos .vv-ph{width:100%;justify-content:center}
+.vv-ph img{width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+.vv-phase{margin:0 0 8px}

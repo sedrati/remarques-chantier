@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v73';
+const VERSION_CODE = 'v74';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2453,6 +2453,7 @@ $('vr-pdf').addEventListener('click', async () => {
   const avecPhotos = $('vr-photos').checked;
   const pts = (x, cle, photos) => {
     const t = String(x[cle] || '').trim(); if (!t) return [];
+    x._u = x.inspecteur || '';
     let lignes = cle === 'resume' && /^\s*[-–•]/m.test(t) ? t.split(/\n+/).map(l => l.trim()).filter(Boolean) : [t];
     if (q.length) lignes = lignes.filter(l => q.every(m => norm(l).indexOf(m) >= 0));   // avec mots-clés : seuls les passages qui les contiennent
     const p = lignes.map(l => ({ t: l }));
@@ -2462,10 +2463,13 @@ $('vr-pdf').addEventListener('click', async () => {
   const par = {};
   S.visites.filter(x => x.visite >= du && x.visite <= au).forEach(x => { (par[x.visite] = par[x.visite] || []).push(x); });
   const jours = Object.keys(par).sort().map(j => {
-    const ms = par[j].sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+    const ms = grouperParUtilisateur(par[j]);
     const blocs = [];
-    if (contenu !== 'motamot') { const p = ms.flatMap(x => pts(x, 'resume', true)); if (p.length) blocs.push({ titre: 'Résumé', points: p }); }
-    if (contenu !== 'resume') { const p = ms.flatMap(x => pts(x, 'motamot', !blocs.length)); if (p.length) blocs.push({ titre: 'Mot à mot', points: p }); }
+    // nom de l'utilisateur en petit avant son premier passage
+    const avecNoms = p => { let prec = null; p.forEach(x => { if (x.u !== prec) { x.utilisateur = x.u; prec = x.u; } }); return p; };
+    const pu = (x, cle, ph) => pts(x, cle, ph).map(y => Object.assign(y, { u: x.inspecteur || '' }));
+    if (contenu !== 'motamot') { const p = avecNoms(ms.flatMap(x => pu(x, 'resume', true))); if (p.length) blocs.push({ titre: 'Résumé', points: p }); }
+    if (contenu !== 'resume') { const p = avecNoms(ms.flatMap(x => pu(x, 'motamot', !blocs.length))); if (p.length) blocs.push({ titre: 'Mot à mot', points: p }); }
     const insp = Array.from(new Set(ms.map(x => x.inspecteur).filter(Boolean))).join(', ');
     const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
     return { titre: 'Visite du ' + libJour(j), infos: [insp, mmss(min * 60)].filter(Boolean).join(' · '), blocs,
@@ -2489,7 +2493,14 @@ $('vr-pdf').addEventListener('click', async () => {
 });
 
 // Fiche d'une visite : commentaire, phases (texte, photos, son), ajout / retrait de photos, suppression de la visite
+// Enregistrements regroupés par utilisateur (dans l'ordre où chacun a commencé), puis par heure
+function grouperParUtilisateur(ms) {
+  const tri = ms.slice().sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
+  const ordre = []; tri.forEach(x => { const u = x.inspecteur || ''; if (ordre.indexOf(u) < 0) ordre.push(u); });
+  return tri.sort((a, b) => (ordre.indexOf(a.inspecteur || '') - ordre.indexOf(b.inspecteur || '')) || String(a.debut).localeCompare(String(b.debut)));
+}
 function ficheVisite(jour, ms) {
+  ms = grouperParUtilisateur(ms);
   const droits = ms.some(x => x.droits || x.local);
   const phase = t => String(t || '').trim().replace(/^[-–•]\s*/, '');
   const txt = (x, cle) => cle === 'resume' && /^\s*[-–•]/m.test(x[cle]) ? String(x[cle]).trim() : '- ' + phase(x[cle]);
@@ -2582,7 +2593,9 @@ function ficheVisite(jour, ms) {
   } }, '🗑 Supprimer la visite') : null;
   ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
     el('label', {}, 'Commentaire', com), okCom,
-    ...ms.map(carte), fichierPhoto,
+    ...ms.flatMap((x, k) => [k === 0 || (ms[k - 1].inspecteur || '') !== (x.inspecteur || '')
+      ? el('div', { class: 'vv-user' }, x.inspecteur || (x.local ? (S.user ? S.user.nom : '') : '—')) : null, carte(x, k)]).filter(Boolean),
+    fichierPhoto,
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), supprimer));
 }
 

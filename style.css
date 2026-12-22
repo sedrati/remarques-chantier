@@ -267,3 +267,4 @@ body.mode-vocal #vv-ind{display:none}
 .vv-com{margin:2px 0;color:var(--txt)}
 .vv-carte-h .row{gap:6px;align-items:center;margin:0}
 .vv-suppr{color:#c62828;border-color:#e6b7b7}
+.vv-user{font-size:12px;color:var(--muted);margin:12px 0 -2px 2px;font-weight:600}

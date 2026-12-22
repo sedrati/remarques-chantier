@@ -434,6 +434,7 @@
         place(14);
         police('bold', 9); couleur(NAVY); doc.text(b.titre, M + 3, y + 3); y += 5;
         b.points.forEach(p => {
+          if (p.utilisateur) { place(lh + 3); police('normal', 7.5); couleur(GRIS); doc.text(p.utilisateur, M + 3, y + 3.2); y += 4.4; }
           paragraphe(typeof p === 'string' ? p : p.t, M + 3, W - 3);
           // photos de la phase : rangée de vignettes cliquables (photo en pleine résolution)
           const ph = (p.photos || []).filter(x => x.src).map(x => { try { const d = doc.getImageProperties(x.src); return Object.assign({ rw: d.width, rh: d.height }, x); } catch (e) { return null; } }).filter(Boolean);

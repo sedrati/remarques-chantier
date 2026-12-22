@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v81';
+const VERSION_CODE = 'v82';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -224,6 +224,80 @@ function compresser(file, max, q) {
     };
     img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('Image illisible')); };
     img.src = u;
+  });
+}
+
+// ---- Vidéos : image d'aperçu (avec ▶) et prise de vue dans l'application à débit réduit
+const VID_MAX = 25 * 1024 * 1024, VID_DUREE = 60;
+const estVideo = f => /^video\//.test(f.type || '') || /\.(mp4|mov|webm|3gp|m4v)$/i.test(f.name || '');
+function apercuVideo(blob, max) {
+  return new Promise(res => {
+    const u = URL.createObjectURL(blob), v = document.createElement('video');
+    let fini = false;
+    const dessiner = ok => {
+      if (fini) return; fini = true;
+      let w = ok ? v.videoWidth : 640, h = ok ? v.videoHeight : 360;
+      const k = Math.min(1, max / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d');
+      if (ok) { try { x.drawImage(v, 0, 0, w, h); } catch (e) { x.fillStyle = '#1f2a44'; x.fillRect(0, 0, w, h); } }
+      else { x.fillStyle = '#1f2a44'; x.fillRect(0, 0, w, h); }
+      const r = Math.min(w, h) * 0.16;                               // ▶ au centre : reconnaissable partout (fiche, PDF)
+      x.fillStyle = 'rgba(0,0,0,.55)'; x.beginPath(); x.arc(w / 2, h / 2, r, 0, 7); x.fill();
+      x.fillStyle = '#fff'; x.beginPath(); x.moveTo(w / 2 - r * .35, h / 2 - r * .5); x.lineTo(w / 2 + r * .55, h / 2); x.lineTo(w / 2 - r * .35, h / 2 + r * .5); x.fill();
+      URL.revokeObjectURL(u);
+      c.toBlob(b => res(b), 'image/jpeg', 0.7);
+    };
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => { try { v.currentTime = isFinite(v.duration) ? Math.min(0.5, v.duration / 2) : 0.1; } catch (e) { dessiner(true); } };
+    v.onseeked = () => dessiner(true);
+    v.onerror = () => dessiner(false);
+    setTimeout(() => dessiner(v.readyState >= 2), 6000);
+    v.src = u;
+  });
+}
+// Élément à mettre en file d'envoi (photo compressée, ou vidéo + son aperçu)
+async function mediaVisite(f, morceau, visite) {
+  if (estVideo(f)) {
+    if (f.size > VID_MAX) throw new Error('vidéo trop lourde (' + Math.round(f.size / 1048576) + ' Mo, maximum 25 Mo) : filmez plus court');
+    const mini = await apercuVideo(f, 800);
+    return { id: 'vid' + uid(), type: 'photo', video: true, mime: (f.type || 'video/mp4').split(';')[0], morceau, visite, quand: new Date().toISOString(),
+      full: await blobVersB64(f), mini: await blobVersB64(mini), miniBlob: mini };
+  }
+  const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
+  return { id: uid(), type: 'photo', morceau, visite, quand: new Date().toISOString(), full: await blobVersB64(full), mini: await blobVersB64(mini), miniBlob: mini };
+}
+// Caméra vidéo dans l'application (1 Mbit/s : ~7 Mo par minute) ; null si annulé, 'natif' si indisponible
+function filmer(avecSon) {
+  return new Promise(async res => {
+    if (!navigator.mediaDevices || !window.MediaRecorder) return res('natif');
+    let flux;
+    try { flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: !!avecSon }); }
+    catch (e) { try { flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); } catch (e2) { return res('natif'); } }
+    const mime = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+    const apercu = el('video', { autoplay: '', muted: '', playsinline: '' }); apercu.muted = true; apercu.srcObject = flux;
+    const chrono = el('div', { class: 'cam-chrono' }, 'Prêt');
+    const bRec = el('button', { type: 'button', class: 'btn danger big' }, '● Filmer');
+    const bAnn = el('button', { type: 'button', class: 'btn big' }, 'Annuler');
+    const fond = el('div', { class: 'cam' }, apercu, chrono, el('div', { class: 'cam-acts' }, bAnn, bRec));
+    document.body.append(fond);
+    let rec = null, morceaux = [], t0 = 0, minuterie = null;
+    const fin = val => { clearInterval(minuterie); flux.getTracks().forEach(t => t.stop()); fond.remove(); res(val); };
+    bAnn.onclick = () => { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } fin(null); };
+    bRec.onclick = () => {
+      if (rec) { if (rec.state !== 'inactive') rec.stop(); return; }
+      try { rec = new MediaRecorder(flux, Object.assign({ videoBitsPerSecond: 1000000, audioBitsPerSecond: 48000 }, mime ? { mimeType: mime } : {})); }
+      catch (e) { return fin('natif'); }
+      rec.ondataavailable = e => { if (e.data && e.data.size) morceaux.push(e.data); };
+      rec.onstop = () => { const type = (rec.mimeType || mime || 'video/webm').split(';')[0]; const b = new Blob(morceaux, { type });
+        fin(new File([b], 'video.' + (/mp4/.test(type) ? 'mp4' : 'webm'), { type })); };
+      rec.start(1000); t0 = Date.now(); bRec.textContent = '■ Arrêter'; chrono.classList.add('rec');
+      minuterie = setInterval(() => {
+        const s = Math.round((Date.now() - t0) / 1000);
+        chrono.textContent = '● ' + mmss(s) + ' / ' + mmss(VID_DUREE);
+        if (s >= VID_DUREE && rec.state !== 'inactive') rec.stop();
+      }, 250);
+    };
   });
 }
 
@@ -2344,23 +2418,34 @@ function terminerVisite() {
 // Photos liées à la phase d'enregistrement en cours (ou à la dernière phase, pendant une pause)
 $('vv-photo').addEventListener('click', () => $('vv-f-cam').click());
 $('vv-galerie').addEventListener('click', () => $('vv-f-gal').click());
-['vv-f-cam', 'vv-f-gal'].forEach(idf => $(idf).addEventListener('change', async e => {
-  const fichiers = Array.from(e.target.files || []); e.target.value = '';
+$('vv-video').addEventListener('click', async () => {
   const phase = VV.etat === 'rec' ? VV.idPhase : VV.dernierePhase;
-  if (!phase) return toast("Démarrez l'enregistrement pour lier des photos à une phase");
+  if (!phase) return toast("Démarrez l'enregistrement pour lier des vidéos à une phase");
+  // pendant l'enregistrement de la visite, le micro capte déjà la voix : la vidéo est filmée sans son
+  const f = await filmer(VV.etat !== 'rec');
+  if (f === 'natif') return $('vv-f-vid').click();
+  if (f) ajouterMediasVisite([f]);
+});
+async function ajouterMediasVisite(fichiers) {
+  const phase = VV.etat === 'rec' ? VV.idPhase : VV.dernierePhase;
+  if (!phase) return toast("Démarrez l'enregistrement pour lier des photos ou vidéos à une phase");
+  let nv = 0, np = 0;
   for (const f of fichiers) {
     try {
-      const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
-      await QV.put({ id: uid(), type: 'photo', morceau: phase, visite: jourDe(Date.now()), quand: new Date().toISOString(),
-        full: await blobVersB64(full), mini: await blobVersB64(mini) });
-      VV.photosPhase[phase] = (VV.photosPhase[phase] || 0) + 1; VV.nbPhotos++;
+      const m = await mediaVisite(f, phase, jourDe(Date.now())), mini = m.miniBlob; delete m.miniBlob;
+      await QV.put(m);
+      VV.photosPhase[phase] = (VV.photosPhase[phase] || 0) + 1; VV.nbPhotos++; m.video ? nv++ : np++;
       const v = $('vv-vignettes'), u = URL.createObjectURL(mini);
-      v.prepend(el('img', { src: u, alt: '', class: 'zoomable', onclick: ev => ouvrirPhoto([{ local: u }], 0, ev.currentTarget) }));
-    } catch (err) { toast('Photo illisible : ' + err.message); }
+      v.prepend(el('img', { src: u, alt: '', class: 'zoomable', onclick: ev => m.video ? window.open(URL.createObjectURL(f), '_blank') : ouvrirPhoto([{ local: u }], 0, ev.currentTarget) }));
+    } catch (err) { toast((estVideo(f) ? 'Vidéo' : 'Photo') + ' non ajoutée : ' + err.message, 5000); }
   }
-  $('vv-nbphotos').textContent = VV.nbPhotos ? VV.nbPhotos + ' photo' + (VV.nbPhotos > 1 ? 's' : '') + ' liée' + (VV.nbPhotos > 1 ? 's' : '') + ' aux phases de cette visite' : '';
-  toast(VV.etat === 'rec' ? 'Photo liée à la phase en cours' : 'Photo liée à la dernière phase enregistrée');
+  $('vv-nbphotos').textContent = VV.nbPhotos ? VV.nbPhotos + ' photo' + (VV.nbPhotos > 1 ? 's' : '') + '/vidéo' + (VV.nbPhotos > 1 ? 's' : '') + ' liée' + (VV.nbPhotos > 1 ? 's' : '') + ' aux phases de cette visite' : '';
+  if (nv + np) toast((nv ? 'Vidéo' : 'Photo') + (nv + np > 1 ? 's liées' : ' liée') + (VV.etat === 'rec' ? ' à la phase en cours' : ' à la dernière phase enregistrée'));
   majVisites(); if (VV.etat === 'arret') envoyerVisites();
+}
+['vv-f-cam', 'vv-f-gal', 'vv-f-vid'].forEach(idf => $(idf).addEventListener('change', e => {
+  const fichiers = Array.from(e.target.files || []); e.target.value = '';
+  ajouterMediasVisite(fichiers);
 }));
 $('vv-start').addEventListener('click', demarrerVisite);
 $('vv-pause').addEventListener('click', pauseVisite);
@@ -2417,21 +2502,57 @@ function ouvrageCanon(o) {
     (/^[A-Z]$/.test(k) ? L.find(x => c(x.libelle) === 'BLOC' + k) : null);
   return t ? t.libelle : o;
 }
+// Ouvrages cités dans un passage (« les blocs F et G » -> deux ouvrages), au libellé de la cartographie
+const ouvragesDe = p => Array.from(new Set((Array.isArray(p.ouvrages) ? p.ouvrages : []).concat(p.ouvrage ? [p.ouvrage] : []).filter(Boolean).map(ouvrageCanon)));
 function passagesDe(x) {
-  // un passage qui cite plusieurs ouvrages (« les blocs F et G ») est rangé sous chacun d'eux
+  // un passage qui cite plusieurs ouvrages est rangé sous chacun d'eux
   if (Array.isArray(x.passages)) return x.passages.flatMap(p => {
-    const L = (Array.isArray(p.ouvrages) ? p.ouvrages : []).concat(p.ouvrage ? [p.ouvrage] : []).filter((o, i, t) => o && t.indexOf(o) === i);
-    return L.length ? Array.from(new Set(L.map(ouvrageCanon))).map(o => Object.assign({}, p, { ouvrage: o })) : [Object.assign({}, p, { ouvrage: '' })];
+    const L = ouvragesDe(p);
+    return L.length ? L.map(o => Object.assign({}, p, { ouvrage: o })) : [Object.assign({}, p, { ouvrage: '' })];
   });
   const t = x.motamot || x.resume || '';
   return t ? [{ ouvrage: '', etage: '', intervenants: [], texte: t }] : [];
 }
 const estTranscrit = x => Array.isArray(x.passages) || !!(x.motamot || x.resume);
 // Liste à plat : un élément par passage, avec l'enregistrement d'origine
+// La localisation (ouvrage, étage) donnée par un inspecteur vaut pour ses passages et enregistrements suivants de la journée,
+// jusqu'à ce qu'il cite un autre ouvrage
 function passagesVisites(ms) {
-  const out = [];
-  ms.forEach(x => passagesDe(x).forEach(p => out.push(Object.assign({}, p, { x, inspecteur: x.inspecteur || '', jour: x.visite }))));
+  const out = [], lieu = {};
+  ms.slice().sort((a, b) => String(a.inspecteur || '').localeCompare(String(b.inspecteur || '')) || String(a.visite).localeCompare(String(b.visite)) ||
+    String(a.debut).localeCompare(String(b.debut))).forEach(x => {
+    const cle = (x.inspecteur || '') + '|' + x.visite;
+    const brut = Array.isArray(x.passages) ? x.passages : passagesDe(x);
+    brut.forEach(p0 => {
+      let L = ouvragesDe(p0), etage = p0.etage || '', herite = false;
+      if (L.length) lieu[cle] = { L, etage };                      // nouvelle localisation
+      else if (lieu[cle]) {                                         // localisation reprise ; un nouvel étage la précise
+        L = lieu[cle].L; herite = true;
+        if (etage) lieu[cle].etage = etage; else etage = lieu[cle].etage;
+      }
+      (L.length ? L : ['']).forEach(o => out.push(Object.assign({}, p0, { ouvrage: o, etage, herite, x, inspecteur: x.inspecteur || '', jour: x.visite })));
+    });
+  });
   return out;
+}
+// Nom d'intervenant ramené à celui de la cartographie, en tolérant les variantes d'orthographe (Mahdi = MEHDI)
+function sqNom(t) { return norm(t).replace(/[^A-Z]/g, ''); }
+function distance(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prec = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prec + (a[i - 1] === b[j - 1] ? 0 : 1)); prec = t; }
+  }
+  return d[b.length];
+}
+function intervenantCanon(nom) {
+  const L = Array.from(new Set((S.ref.intervenants || []).map(i => i.nom)));
+  const k = sqNom(nom); if (!k) return nom;
+  let t = L.find(n => sqNom(n) === k);
+  const sq = x => x.replace(/[AEIOUY]/g, '').replace(/(.)\1+/g, '$1');   // squelette sans voyelles ni lettres doublées
+  if (!t) { const c = L.filter(n => sq(sqNom(n)) === sq(k)); if (c.length === 1) t = c[0]; }
+  if (!t && k.length >= 4) { const c = L.filter(n => distance(sqNom(n), k) <= (k.length >= 7 ? 2 : 1)); if (c.length === 1) t = c[0]; }
+  return t || nom;
 }
 // Intervenants concernés par un passage : ceux cités par leur nom, plus tous ceux du métier cité (TYPE),
 // sauf ceux que la cartographie n'affecte pas à l'ouvrage du passage
@@ -2441,7 +2562,7 @@ const cleType = t => norm(String(t || '')).replace(/[’`]/g, "'")
   .replace(/^(LES|LE|LA|L'|UNE|UN|DES|DU|DE LA|DE L'|AU|AUX)\s*/, '')
   .split(/[^A-Z0-9]+/).filter(Boolean).map(m => m.length > 3 ? m.replace(/[SX]$/, '') : m).join('');
 function intervenantsPassage(p) {
-  const noms = new Set(p.intervenants || []), parType = {};
+  const noms = new Set((p.intervenants || []).map(intervenantCanon)), parType = {};
   const ouv = p.ouvrage ? (S.ref.ouvrages || []).find(o => o.libelle === p.ouvrage) : null;
   const norm2 = cleType;
   (p.types || []).forEach(t => {
@@ -2540,7 +2661,7 @@ async function majVisites() {
     const ms = par[j].sort((a, b) => String(a.debut).localeCompare(String(b.debut)));
     const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
     const tr = ms.filter(estTranscrit).length;
-    const ouvs = Array.from(new Set(ms.flatMap(x => passagesDe(x).map(p => p.ouvrage)).filter(Boolean)));
+    const ouvs = Array.from(new Set(passagesVisites(ms).map(p => p.ouvrage).filter(Boolean)));
     const nbPh = ms.reduce((s, x) => s + (x.miniIds || []).length, 0);
     L.append(el('div', { class: 'item vv-item', onclick: () => ficheVisite(j, ms) },
       el('div', { class: 'corps' },
@@ -2643,32 +2764,34 @@ function ficheVisite(jour, ms) {
   com.addEventListener('input', () => { okCom.hidden = com.value.trim() === comInit.trim(); });
 
   // Une carte par phase d'enregistrement
-  const fichierPhoto = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const fichierPhoto = el('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
   let phaseCible = null;
   fichierPhoto.addEventListener('change', async e => {
     const fs = Array.from(e.target.files || []); e.target.value = '';
     if (!fs.length || !phaseCible) return;
-    toast('Ajout de ' + fs.length + ' photo' + (fs.length > 1 ? 's' : '') + '…', 2500);
+    ajouterMediasFiche(fs);
+  });
+  async function ajouterMediasFiche(fs) {
+    toast('Ajout de ' + fs.length + ' fichier' + (fs.length > 1 ? 's' : '') + '… (une vidéo peut prendre un moment)', 3000);
     for (const f of fs) {
-      try {
-        const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
-        await QV.put({ id: uid(), type: 'photo', morceau: phaseCible, visite: jour, quand: new Date().toISOString(),
-          full: await blobVersB64(full), mini: await blobVersB64(mini) });
-      } catch (err) { toast('Photo illisible : ' + err.message); }
+      try { const m = await mediaVisite(f, phaseCible, jour); delete m.miniBlob; await QV.put(m); }
+      catch (err) { toast((estVideo(f) ? 'Vidéo' : 'Photo') + ' non ajoutée : ' + err.message, 5000); }
     }
     await envoyerVisites();
-    toast(navigator.onLine ? 'Photo(s) ajoutée(s)' : 'Photo(s) gardée(s) sur l\'appareil : envoi au retour du réseau', 3500);
+    toast(navigator.onLine ? 'Ajout terminé' : 'Gardé sur l\'appareil : envoi au retour du réseau', 3500);
     rouvrir();
-  });
+  }
   const carte = (x, k) => {
+    const vid = i => /^vid/.test((x.pids || [])[i] || '');
     const vign = (x.miniIds || []).map((id, i) => el('span', { class: 'vv-vign' },
-      el('img', { src: vignette(id, VIGN), alt: '', class: 'zoomable', loading: 'lazy',
-        onclick: ev => ouvrirPhoto(x.miniIds.map(m => ({ distant: m })), i, ev.currentTarget) }),
+      el('img', { src: vignette(id, VIGN), alt: '', class: 'zoomable', loading: 'lazy', title: vid(i) ? 'Lire la vidéo' : '',
+        onclick: ev => vid(i) ? window.open((x.photos || [])[i], '_blank') : ouvrirPhoto(x.miniIds.map(m => ({ distant: m })), i, ev.currentTarget) }),
       droits && x.droits ? el('button', { type: 'button', title: 'Retirer cette photo', onclick: async () => {
-        const ok = await choix('Retirer la photo ?', 'La photo sera retirée de cette phase et mise à la corbeille du Drive.',
-          [{ k: 'oui', l: 'Retirer la photo', cls: 'danger' }, { k: null, l: 'Annuler' }]);
+        const q = vid(i) ? 'la vidéo' : 'la photo';
+        const ok = await choix('Retirer ' + q + ' ?', q[0].toUpperCase() + q.slice(1) + ' sera retirée de cette phase et mise à la corbeille du Drive.',
+          [{ k: 'oui', l: 'Retirer ' + q, cls: 'danger' }, { k: null, l: 'Annuler' }]);
         if (!ok) return;
-        try { await api('visite_photo_del', { morceau: x.id, index: i }); toast('Photo retirée'); rouvrir(); } catch (e) { toast(e.message, 4500); }
+        try { await api('visite_photo_del', { morceau: x.id, index: i }); toast(vid(i) ? 'Vidéo retirée' : 'Photo retirée'); rouvrir(); } catch (e) { toast(e.message, 4500); }
       } }, '×') : null));
     // Suppression d'un seul enregistrement (son, texte et photos)
     const suppr = droits && (x.droits || x.local) ? el('button', { type: 'button', class: 'btn small vv-suppr', title: 'Supprimer cet enregistrement', onclick: async () => {
@@ -2691,7 +2814,10 @@ function ficheVisite(jour, ms) {
       !estTranscrit(x) && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrit') : null,
       el('div', { class: 'vv-ph' }, ...vign,
         droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cet enregistrement',
-          onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null));
+          onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null,
+        droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Filmer une vidéo pour cet enregistrement',
+          onclick: async () => { phaseCible = x.id; const f = await filmer(true);
+            if (f === 'natif') { fichierPhoto.click(); return; } if (f) ajouterMediasFiche([f]); } }, '🎥 +') : null));
   };
   const supprimer = droits ? el('button', { type: 'button', class: 'btn danger', onclick: async () => {
     const k = await choix('Supprimer toute la visite du ' + libJour(jour) + ' ?',

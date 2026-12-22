@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>Remarques de coordination</title>
-<link rel="stylesheet" href="style.css?v=81">
+<link rel="stylesheet" href="style.css?v=82">
 </head>
 <body>
 
@@ -99,9 +99,11 @@
       </div>
       <div id="vv-photos" class="vv-photos" hidden>
         <button id="vv-photo" type="button" class="btn">📷 Photo</button>
+        <button id="vv-video" type="button" class="btn">🎥 Vidéo</button>
         <button id="vv-galerie" type="button" class="btn">🖼 Galerie</button>
         <input id="vv-f-cam" type="file" accept="image/*" capture="environment" hidden>
-        <input id="vv-f-gal" type="file" accept="image/*" multiple hidden>
+        <input id="vv-f-vid" type="file" accept="video/*" capture="environment" hidden>
+        <input id="vv-f-gal" type="file" accept="image/*,video/*" multiple hidden>
         <div id="vv-nbphotos" class="muted small"></div>
         <div id="vv-vignettes" class="vv-ph"></div>
       </div>
@@ -307,10 +309,10 @@
 </div>
 <div id="toast"></div>
 
-<script src="version.js?v=81"></script>
-<script src="config.js?v=81"></script>
-<script src="lib/jspdf.umd.min.js?v=81"></script>
-<script src="report.js?v=81"></script>
-<script src="app.js?v=81"></script>
+<script src="version.js?v=82"></script>
+<script src="config.js?v=82"></script>
+<script src="lib/jspdf.umd.min.js?v=82"></script>
+<script src="report.js?v=82"></script>
+<script src="app.js?v=82"></script>
 </body>
 </html>

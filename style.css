@@ -287,3 +287,11 @@ body.mode-vocal #vv-ind{display:none}
 .vv-trbtn{width:100%}
 #vr-q{display:block;width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:15px;background:#fff;margin-top:4px}
 .vv-type{font-weight:400;font-size:12px;color:var(--muted)}
+
+/* Caméra vidéo plein écran */
+.cam{position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column}
+.cam video{flex:1;width:100%;min-height:0;object-fit:contain;background:#000}
+.cam-chrono{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;padding:4px 12px;border-radius:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.cam-chrono.rec{background:#c62828}
+.cam-acts{display:flex;gap:10px;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:#111}
+.cam-acts .btn{flex:1}

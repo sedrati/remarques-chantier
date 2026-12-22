@@ -425,6 +425,11 @@
       police('bold', 12); couleur(NAVY); doc.text(j.titre, M, y + 4.6);
       police('normal', 8.5); couleur(GRIS); doc.text(j.infos, PW - M, y + 4.6, { align: 'right' });
       doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.5); doc.line(M, y + 6.4, PW - M, y + 6.4); y += 10;
+      if (j.commentaire) {                                      // commentaire de la visite
+        police('italic', 9.5); couleur(GRIS);
+        doc.splitTextToSize('Commentaire : ' + j.commentaire, W - 3).forEach(l => { place(lh); doc.text(l, M + 3, y + lh * 0.75); y += lh; });
+        y += 2;
+      }
       j.blocs.forEach(b => {
         place(14);
         police('bold', 9); couleur(NAVY); doc.text(b.titre, M + 3, y + 3); y += 5;

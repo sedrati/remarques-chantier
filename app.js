@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v69';
+const VERSION_CODE = 'v71';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -573,8 +573,9 @@ const Rec = { actif: null };
 // Le serveur (v13 et plus) transcrit lui-même les messages dictés sans connexion
 S.serveurMarques = lire('rc_marques', false);
 // Langue de dictée : français, ou darija écrite en caractères arabes (choix mémorisé sur l'appareil)
-S.langue = lire('rc_langue', 'fr');
-const libMic = () => S.langue === 'darija' ? '🎤 Dicter · دارجة' : '🎤 Dicter';
+// Langue détectée automatiquement par la transcription (français, darija en caractères arabes, autres langues)
+S.langue = 'auto';
+const libMic = () => '🎤 Dicter';
 function majLangue() {
   document.querySelectorAll('.seg-langue button').forEach(b => b.classList.toggle('on', b.dataset.langue === S.langue));
   document.querySelectorAll('.btn.mic:not(.rec)').forEach(b => { b.textContent = libMic(); });
@@ -658,7 +659,7 @@ async function demarrerEnregistrement(champ, opts) {
   if (SR) {
     try {
       const sr = new SR();
-      sr.lang = r.langue === 'darija' ? 'ar-MA' : (CFG.LANGUE_DICTEE || 'fr-FR');
+      sr.lang = CFG.LANGUE_DICTEE || 'fr-FR';
       sr.continuous = !IS_ANDROID;      // sur Android : une phrase à la fois, relancée automatiquement
       sr.interimResults = true;
       sr.onresult = ev => {
@@ -1428,7 +1429,7 @@ function formObservation(o) {
         delete c.marque;
       }
     };
-    contenu.push(selecteurLangue(), ...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
+    contenu.push(...zoneMicro('obs', tObs, 'Observation'), ...zoneMicro('act', tAct, 'Action à faire'), el('label', {}, 'Localisation', tLoc));
     contenu.push(el('div', { class: 'grp' }, 'Priorité'), segm(['Normale', 'Urgente'], o.priorite || 'Normale', v => { m.priorite = v; }));
     // Photos
     const suppr = new Set(), ajout = [];
@@ -2300,7 +2301,7 @@ function nouveauMorceau() {
   VV.coupe = setTimeout(() => { if (VV.etat === 'rec') { VV.cumul += Date.now() - VV.debut; VV.rec.stop(); nouveauMorceau(); } }, VV.dureeMorceau);
 }
 async function garderMorceau(blob, debut, duree, id) {
-  const m = { id: id || uid(), visite: jourDe(debut), debut: new Date(debut).toISOString(), duree: Math.round(duree), langue: S.langue || 'fr',
+  const m = { id: id || uid(), visite: jourDe(debut), debut: new Date(debut).toISOString(), duree: Math.round(duree), langue: S.langue || 'auto',
     audio: { data: await blobVersB64(blob), mime: blob.type } };
   try { await QV.put(m); } catch (e) { toast("Morceau non gardé sur l'appareil : " + e.message, 5000); return; }
   majVisites(); envoyerVisites();
@@ -2430,6 +2431,7 @@ async function majVisites() {
     L.append(el('div', { class: 'item vv-item', onclick: () => ficheVisite(j, ms) },
       el('div', { class: 'corps' },
         el('div', { class: 'h' }, el('span', {}, libJour(j)), el('span', { class: 'muted small' }, ms.length + ' enreg. · ' + mmss(min * 60))),
+        (ms.find(x => x.commentaire) || {}).commentaire ? el('div', { class: 'small vv-com', dir: 'auto' }, '💬 ' + ms.find(x => x.commentaire).commentaire) : null,
         el('div', { class: 'muted small' }, (nbPh ? '📷 ' + nbPh + ' · ' : '') + 'Mot à mot : ' + mot + '/' + ms.length + ' · Résumé : ' + res + '/' + ms.length +
           (ms.some(x => x.local) ? ' · en attente d\'envoi' : '') + (ms.some(x => x.erreur && !x[mode]) ? ' · ⚠ erreur de transcription' : '')))));
   });
@@ -2437,7 +2439,7 @@ async function majVisites() {
 $('vv-mode').addEventListener('change', majVisites);
 // Recherche par mots-clés (tous les mots, sans tenir compte des accents ni des majuscules)
 const motsCles = () => norm($('vr-q').value).split(/\s+/).filter(Boolean);
-const correspond = (x, q) => { const t = norm([x.motamot, x.resume, x.inspecteur].join(' ')); return q.every(m => t.indexOf(m) >= 0); };
+const correspond = (x, q) => { const t = norm([x.motamot, x.resume, x.inspecteur, x.commentaire].join(' ')); return q.every(m => t.indexOf(m) >= 0); };
 $('vr-q').addEventListener('input', majVisites);
 (() => { const a = new Date(), d = new Date(Date.now() - 29 * 86400000); $('vr-du').value = jourDe(d); $('vr-au').value = jourDe(a); })();
 // Rapport PDF des visites vocales
@@ -2466,7 +2468,8 @@ $('vr-pdf').addEventListener('click', async () => {
     if (contenu !== 'resume') { const p = ms.flatMap(x => pts(x, 'motamot', !blocs.length)); if (p.length) blocs.push({ titre: 'Mot à mot', points: p }); }
     const insp = Array.from(new Set(ms.map(x => x.inspecteur).filter(Boolean))).join(', ');
     const min = ms.reduce((s, x) => s + (Number(x.duree) || 0), 0);
-    return { titre: 'Visite du ' + libJour(j), infos: [insp, mmss(min * 60)].filter(Boolean).join(' · '), blocs };
+    return { titre: 'Visite du ' + libJour(j), infos: [insp, mmss(min * 60)].filter(Boolean).join(' · '), blocs,
+      commentaire: (ms.find(x => x.commentaire) || {}).commentaire || '' };
   }).filter(j => j.blocs.length);
   if (!jours.length) { info.textContent = ''; return toast(q.length ? 'Aucun passage transcrit ne contient ces mots-clés sur cette période' : 'Aucune visite transcrite sur cette période', 4500); }
   let policeArabe = null;
@@ -2485,38 +2488,88 @@ $('vr-pdf').addEventListener('click', async () => {
   if (navigator.canShare && navigator.canShare({ files: [fichier] })) out.append(el('button', { class: 'btn', onclick: () => navigator.share({ files: [fichier], title: nom }).catch(() => { }) }, 'Partager'));
 });
 
+// Fiche d'une visite : commentaire, phases (texte, photos, son), ajout / retrait de photos, suppression de la visite
 function ficheVisite(jour, ms) {
-  // Un tiret et un retour à la ligne pour chaque phase d'enregistrement (entre deux pauses), sans indication d'heure ;
-  // les photos d'une phase s'affichent sous son texte (dans le premier bloc seulement)
+  const droits = ms.some(x => x.droits || x.local);
   const phase = t => String(t || '').trim().replace(/^[-–•]\s*/, '');
   const txt = (x, cle) => cle === 'resume' && /^\s*[-–•]/m.test(x[cle]) ? String(x[cle]).trim() : '- ' + phase(x[cle]);
   const texte = cle => ms.filter(x => x[cle]).map(x => txt(x, cle)).join('\n');
-  const vignettes = x => (x.miniIds || []).length ? el('div', { class: 'vv-ph' }, ...x.miniIds.map((id, k) =>
-    el('img', { src: vignette(id, VIGN), alt: '', class: 'zoomable', loading: 'lazy',
-      onclick: ev => ouvrirPhoto(x.miniIds.map(i => ({ distant: i })), k, ev.currentTarget) }))) : null;
-  let premier = true;
-  const bloc = (cle, titre) => {
-    if (!ms.some(x => x[cle])) return null;
-    const avecPhotos = premier; premier = false;
-    return el('div', {},
-      el('div', { class: 'grp row between' }, el('span', {}, titre), el('button', { type: 'button', class: 'btn small', onclick: async () => {
-        try { await navigator.clipboard.writeText(texte(cle)); toast('Texte copié'); } catch (e) { toast('Copie impossible'); } } }, '📋 Copier')),
-      el('div', { class: 'ro vv-texte', dir: 'auto' }, ...ms.filter(x => x[cle] || (avecPhotos && (x.miniIds || []).length)).map(x =>
-        el('div', { class: 'vv-phase' }, x[cle] ? el('div', {}, txt(x, cle)) : el('div', { class: 'muted small' }, '- (phase pas encore transcrite)'),
-          avecPhotos ? vignettes(x) : null))));
+  const copier = (cle, lib) => ms.some(x => x[cle]) ? el('button', { type: 'button', class: 'btn small', onclick: async () => {
+    try { await navigator.clipboard.writeText(texte(cle)); toast(lib + ' copié'); } catch (e) { toast('Copie impossible'); } } }, '📋 ' + lib) : null;
+  const rouvrir = async () => { await chargerVisites(); const n = S.visites.filter(v => v.visite === jour); if (n.length) ficheVisite(jour, n); else fermerModal(); };
+
+  // Commentaire de la visite
+  const comInit = (ms.find(x => x.commentaire) || {}).commentaire || '';
+  const com = el('textarea', { rows: 2, dir: 'auto', placeholder: 'Commentaire sur la visite (facultatif)…', disabled: !droits });
+  com.value = comInit;
+  const okCom = el('button', { type: 'button', class: 'btn small primary', hidden: true, onclick: async () => {
+    if (!navigator.onLine) return toast('Pas de réseau : réessayez plus tard');
+    okCom.disabled = true;
+    try { await api('visite_comment', { visite: jour, commentaire: com.value }); toast('Commentaire enregistré'); okCom.hidden = true;
+      S.visites.filter(v => v.visite === jour).forEach((v, k) => { v.commentaire = k === 0 ? com.value.trim() : ''; }); majVisites(); }
+    catch (e) { toast(e.message, 4500); }
+    okCom.disabled = false;
+  } }, '💾 Enregistrer le commentaire');
+  com.addEventListener('input', () => { okCom.hidden = com.value.trim() === comInit.trim(); });
+
+  // Une carte par phase d'enregistrement
+  const fichierPhoto = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  let phaseCible = null;
+  fichierPhoto.addEventListener('change', async e => {
+    const fs = Array.from(e.target.files || []); e.target.value = '';
+    if (!fs.length || !phaseCible) return;
+    toast('Ajout de ' + fs.length + ' photo' + (fs.length > 1 ? 's' : '') + '…', 2500);
+    for (const f of fs) {
+      try {
+        const full = await compresser(f, 1600, 0.72), mini = await compresser(f, 800, 0.6);
+        await QV.put({ id: uid(), type: 'photo', morceau: phaseCible, visite: jour, quand: new Date().toISOString(),
+          full: await blobVersB64(full), mini: await blobVersB64(mini) });
+      } catch (err) { toast('Photo illisible : ' + err.message); }
+    }
+    await envoyerVisites();
+    toast(navigator.onLine ? 'Photo(s) ajoutée(s)' : 'Photo(s) gardée(s) sur l\'appareil : envoi au retour du réseau', 3500);
+    rouvrir();
+  });
+  const carte = (x, k) => {
+    const vign = (x.miniIds || []).map((id, i) => el('span', { class: 'vv-vign' },
+      el('img', { src: vignette(id, VIGN), alt: '', class: 'zoomable', loading: 'lazy',
+        onclick: ev => ouvrirPhoto(x.miniIds.map(m => ({ distant: m })), i, ev.currentTarget) }),
+      droits && x.droits ? el('button', { type: 'button', title: 'Retirer cette photo', onclick: async () => {
+        const ok = await choix('Retirer la photo ?', 'La photo sera retirée de cette phase et mise à la corbeille du Drive.',
+          [{ k: 'oui', l: 'Retirer la photo', cls: 'danger' }, { k: null, l: 'Annuler' }]);
+        if (!ok) return;
+        try { await api('visite_photo_del', { morceau: x.id, index: i }); toast('Photo retirée'); rouvrir(); } catch (e) { toast(e.message, 4500); }
+      } }, '×') : null));
+    return el('div', { class: 'vv-carte' },
+      el('div', { class: 'vv-carte-h' }, el('b', {}, 'Phase ' + (k + 1)),
+        x.audio ? el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ Écouter') : el('span', { class: 'muted small' }, x.local ? 'en attente d\'envoi' : '')),
+      x.resume ? el('div', { class: 'ro vv-texte', dir: 'auto' }, txt(x, 'resume')) : null,
+      x.motamot ? el('div', { class: 'vv-texte' + (x.resume ? ' vv-mot' : ''), dir: 'auto' }, txt(x, 'motamot')) : null,
+      !x.resume && !x.motamot && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrite') : null,
+      el('div', { class: 'vv-ph' }, ...vign,
+        droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cette phase',
+          onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null));
   };
-  const nonTr = ms.filter(x => !x.local && !x.motamot && !x.resume).length, local = ms.filter(x => x.local).length;
-  const sons = ms.filter(x => x.audio);
-  const blocs = [bloc('resume', 'Résumé'), bloc('motamot', 'Mot à mot')];
-  if (premier && ms.some(x => (x.miniIds || []).length))        // rien de transcrit : les photos seules, par phase
-    blocs.push(el('div', {}, el('div', { class: 'grp' }, 'Photos'), ...ms.filter(x => (x.miniIds || []).length).map((x, k) =>
-      el('div', { class: 'vv-phase' }, el('div', { class: 'muted small' }, 'Phase ' + (ms.indexOf(x) + 1)), vignettes(x)))));
-  ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)), ...blocs,
-    nonTr || local ? el('p', { class: 'muted small' }, [nonTr ? nonTr + ' phase(s) pas encore transcrite(s)' : '', local ? local + ' en attente d\'envoi' : ''].filter(Boolean).join(' · ')) : null,
-    ms.some(x => x.erreur && !x.motamot && !x.resume) ? el('p', { class: 'muted small' }, '⚠ ' + ms.find(x => x.erreur).erreur) : null,
-    sons.length ? el('div', { class: 'vv-sons' }, el('span', { class: 'muted small' }, 'Écouter : '),
-      ...sons.map((x, k) => el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ ' + (k + 1)))) : null,
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour')));
+  const supprimer = droits ? el('button', { type: 'button', class: 'btn danger', onclick: async () => {
+    const k = await choix('Supprimer la visite du ' + libJour(jour) + ' ?',
+      ms.length + ' phase(s) d\'enregistrement, leurs sons, leurs photos et leurs transcriptions seront supprimés (fichiers mis à la corbeille du Drive).\n\nCette suppression ne peut pas être annulée depuis l\'application.',
+      [{ k: 'oui', l: '🗑 Supprimer la visite', cls: 'danger' }, { k: null, l: 'Annuler' }]);
+    if (!k) return;
+    try {
+      for (const l of await QV.all()) if (l.visite === jour) await QV.del(l.id);   // morceaux et photos pas encore envoyés
+      if (ms.some(x => !x.local)) {
+        if (!navigator.onLine) return toast('Pas de réseau : suppression impossible pour le moment');
+        const r = await api('visite_delete', { visite: jour });
+        toast('Visite supprimée' + (r.restantes ? ' (' + r.restantes + ' phase(s) d\'un autre inspecteur conservée(s))' : ''), 4000);
+      } else toast('Visite supprimée');
+      fermerModal(); chargerVisites();
+    } catch (e) { toast(e.message, 4500); }
+  } }, '🗑 Supprimer') : null;
+  ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
+    el('label', {}, 'Commentaire', com), okCom,
+    el('div', { class: 'row wrap vv-copier' }, copier('resume', 'Résumé'), copier('motamot', 'Mot à mot')),
+    ...ms.map(carte), fichierPhoto,
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), supprimer));
 }
 
 // Transcription en lot de tous les enregistrements non encore transcrits (mode choisi dans la liste déroulante)
@@ -2541,6 +2594,5 @@ $('vv-transcrire').addEventListener('click', async () => {
   b.disabled = false;
   chargerVisites();
 });
-$('vv-langue').append(selecteurLangue());
 // L'application rouvre dans le mode utilisé en dernier (visite vocale ou inspection classique)
 if (S.user && lire('rc_mode', '') === 'vocal') afficher('v-visite');

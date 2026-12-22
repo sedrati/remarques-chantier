@@ -255,3 +255,13 @@ body.mode-vocal #vv-ind{display:none}
 .vv-photos .vv-ph{width:100%;justify-content:center}
 .vv-ph img{width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
 .vv-phase{margin:0 0 8px}
+
+/* Fiche d'une visite vocale */
+.vv-carte{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0}
+.vv-carte-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.vv-mot{color:var(--muted);font-size:14px;margin-top:4px;white-space:pre-wrap}
+.vv-vign{position:relative;display:inline-block}
+.vv-vign button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:0;background:#c62828;color:#fff;font-size:14px;line-height:22px;padding:0;cursor:pointer}
+.vv-ajout{width:64px;height:64px;border:2px dashed var(--line);border-radius:6px;background:#fafbfc;font-size:14px;cursor:pointer}
+.vv-copier{gap:6px;margin:6px 0}
+.vv-com{margin:2px 0;color:var(--txt)}

@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v72';
+const VERSION_CODE = 'v73';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2582,7 +2582,6 @@ function ficheVisite(jour, ms) {
   } }, '🗑 Supprimer la visite') : null;
   ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
     el('label', {}, 'Commentaire', com), okCom,
-    el('div', { class: 'row wrap vv-copier' }, copier('resume', 'Résumé'), copier('motamot', 'Mot à mot')),
     ...ms.map(carte), fichierPhoto,
     el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), supprimer));
 }

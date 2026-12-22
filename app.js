@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v79';
+const VERSION_CODE = 'v80';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2421,12 +2421,32 @@ function passagesVisites(ms) {
   ms.forEach(x => passagesDe(x).forEach(p => out.push(Object.assign({}, p, { x, inspecteur: x.inspecteur || '', jour: x.visite }))));
   return out;
 }
+// Intervenants concernés par un passage : ceux cités par leur nom, plus tous ceux du métier cité (TYPE),
+// sauf ceux que la cartographie n'affecte pas à l'ouvrage du passage
+function intervenantsPassage(p) {
+  const noms = new Set(p.intervenants || []), parType = {};
+  const ouv = p.ouvrage ? (S.ref.ouvrages || []).find(o => o.libelle === p.ouvrage) : null;
+  const norm2 = t => norm(String(t || '')).replace(/[^A-Z0-9]/g, '');
+  (p.types || []).forEach(t => {
+    (S.ref.intervenants || []).filter(i => norm2(i.type) === norm2(t) && (!ouv || (i.ouvrages || []).indexOf(ouv.code) >= 0))
+      .forEach(i => { if (!noms.has(i.nom)) { noms.add(i.nom); parType[i.nom] = i.type; } });
+  });
+  return { noms: Array.from(noms), parType };
+}
+// Type(s) d'un intervenant sur un ouvrage (selon la cartographie) ; tous si l'ouvrage n'est pas précisé
+function typesDansOuvrage(nom, libOuv) {
+  const ouv = (S.ref.ouvrages || []).find(o => o.libelle === libOuv);
+  const L = (S.ref.intervenants || []).filter(i => i.nom === nom);
+  const dans = ouv ? L.filter(i => (i.ouvrages || []).indexOf(ouv.code) >= 0) : [];
+  return Array.from(new Set((dans.length ? dans : L).map(i => i.type).filter(Boolean))).join(', ');
+}
 function grouperPassages(ps) {
   const rgO = o => o ? rangOuvrage({ ouvrage: o, codeOuvrage: ((S.ref.ouvrages || []).find(x => x.libelle === o) || {}).code }) : 1e9;
   const G = {};
   ps.forEach(p => {
     const o = p.ouvrage || NON_OUV;
-    (p.intervenants && p.intervenants.length ? p.intervenants : [NON_INT]).forEach(i => {
+    const ip = intervenantsPassage(p);
+    (ip.noms.length ? ip.noms : [NON_INT]).forEach(i => {
       const go = G[o] = G[o] || {}, gi = go[i] = go[i] || {};
       (gi[p.inspecteur] = gi[p.inspecteur] || []).push(p);
     });
@@ -2469,7 +2489,9 @@ function rendreGroupes(ps, avecDate) {
     out.push(el('div', { class: 'grp-ouv' }, el('span', {}, go.ouvrage)));
     go.intervenants.forEach(gi => {
       const tous = gi.inspecteurs.flatMap(u => u.items);
-      out.push(el('div', { class: 'vv-int' }, el('span', {}, gi.nom), gi.nom !== NON_INT ? whatsappPassages(gi.nom, tous) : null));
+      const types = typesDansOuvrage(gi.nom, go.ouvrage);
+      out.push(el('div', { class: 'vv-int' }, el('span', {}, gi.nom), types ? el('span', { class: 'vv-type' }, types) : null,
+        gi.nom !== NON_INT ? whatsappPassages(gi.nom, tous) : null));
       gi.inspecteurs.forEach(gu => {
         out.push(el('div', { class: 'vv-user' }, gu.nom || '—'));
         gu.items.forEach(p => out.push(el('div', { class: 'vv-pass', dir: 'auto' }, '– ' + ligneP(p, avecDate),
@@ -2514,7 +2536,7 @@ async function majVisites() {
 }
 // Recherche par mots-clés (tous les mots, sans tenir compte des accents ni des majuscules)
 const motsCles = () => norm($('vr-q').value).split(/\s+/).filter(Boolean);
-const textePassage = p => [p.ouvrage, p.etage, (p.intervenants || []).join(' '), p.texte, p.inspecteur].join(' ');
+const textePassage = p => [p.ouvrage, p.etage, intervenantsPassage(p).noms.join(' '), (p.types || []).join(' '), p.texte, p.inspecteur].join(' ');
 const correspond = (x, q) => { const t = norm([x.inspecteur, x.commentaire].concat(passagesDe(x).map(textePassage)).join(' ')); return q.every(m => t.indexOf(m) >= 0); };
 $('vr-q').addEventListener('input', majVisites);
 (() => { const a = new Date(), d = new Date(Date.now() - 29 * 86400000); $('vr-du').value = jourDe(d); $('vr-au').value = jourDe(a); })();
@@ -2543,6 +2565,7 @@ $('vr-pdf').addEventListener('click', async () => {
     titre: go.ouvrage, infos: '',
     blocs: go.intervenants.map(gi => {
       const points = [];
+      const typesI = gi.nom === NON_INT ? '' : typesDansOuvrage(gi.nom, go.ouvrage);
       gi.inspecteurs.forEach(gu => {
         const vus = new Set();
         gu.items.forEach((p, k) => {
@@ -2552,7 +2575,7 @@ $('vr-pdf').addEventListener('click', async () => {
           points.push(pt);
         });
       });
-      return { titre: gi.nom, points };
+      return { titre: gi.nom + (typesI ? ' — ' + typesI : ''), points };
     })
   }));
   const coms = Object.keys(parJ).sort().map(j => [j, (parJ[j].find(x => x.commentaire) || {}).commentaire]).filter(c => c[1]);

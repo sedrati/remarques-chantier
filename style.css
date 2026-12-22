@@ -265,3 +265,5 @@ body.mode-vocal #vv-ind{display:none}
 .vv-ajout{width:64px;height:64px;border:2px dashed var(--line);border-radius:6px;background:#fafbfc;font-size:14px;cursor:pointer}
 .vv-copier{gap:6px;margin:6px 0}
 .vv-com{margin:2px 0;color:var(--txt)}
+.vv-carte-h .row{gap:6px;align-items:center;margin:0}
+.vv-suppr{color:#c62828;border-color:#e6b7b7}

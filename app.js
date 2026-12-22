@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v71';
+const VERSION_CODE = 'v72';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2540,20 +2540,35 @@ function ficheVisite(jour, ms) {
         if (!ok) return;
         try { await api('visite_photo_del', { morceau: x.id, index: i }); toast('Photo retirée'); rouvrir(); } catch (e) { toast(e.message, 4500); }
       } }, '×') : null));
+    // Suppression d'un seul enregistrement (son, texte et photos)
+    const suppr = droits && (x.droits || x.local) ? el('button', { type: 'button', class: 'btn small vv-suppr', title: 'Supprimer cet enregistrement', onclick: async () => {
+      const ok = await choix('Supprimer Enr ' + (k + 1) + ' ?', 'Le son, la transcription et les photos de cet enregistrement seront supprimés (fichiers mis à la corbeille du Drive).',
+        [{ k: 'oui', l: '🗑 Supprimer Enr ' + (k + 1), cls: 'danger' }, { k: null, l: 'Annuler' }]);
+      if (!ok) return;
+      try {
+        for (const l of await QV.all()) if (l.id === x.id || l.morceau === x.id) await QV.del(l.id);
+        if (!x.local) {
+          if (!navigator.onLine) return toast('Pas de réseau : suppression impossible pour le moment');
+          await api('visite_morceau_delete', { morceau: x.id });
+        }
+        toast('Enr ' + (k + 1) + ' supprimé'); rouvrir();
+      } catch (e) { toast(e.message, 4500); }
+    } }, '🗑') : null;
     return el('div', { class: 'vv-carte' },
-      el('div', { class: 'vv-carte-h' }, el('b', {}, 'Phase ' + (k + 1)),
-        x.audio ? el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ Écouter') : el('span', { class: 'muted small' }, x.local ? 'en attente d\'envoi' : '')),
+      el('div', { class: 'vv-carte-h' }, el('b', {}, 'Enr ' + (k + 1)),
+        el('span', { class: 'row' }, x.audio ? el('a', { href: x.audio, target: '_blank', rel: 'noopener', class: 'btn small' }, '▶ Écouter')
+          : el('span', { class: 'muted small' }, x.local ? 'en attente d\'envoi' : ''), suppr)),
       x.resume ? el('div', { class: 'ro vv-texte', dir: 'auto' }, txt(x, 'resume')) : null,
       x.motamot ? el('div', { class: 'vv-texte' + (x.resume ? ' vv-mot' : ''), dir: 'auto' }, txt(x, 'motamot')) : null,
-      !x.resume && !x.motamot && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrite') : null,
+      !x.resume && !x.motamot && !x.local ? el('div', { class: 'muted small' }, x.erreur ? '⚠ ' + x.erreur : 'Pas encore transcrit') : null,
       el('div', { class: 'vv-ph' }, ...vign,
-        droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cette phase',
+        droits && !x.local ? el('button', { type: 'button', class: 'vv-ajout', title: 'Ajouter des photos à cet enregistrement',
           onclick: () => { phaseCible = x.id; fichierPhoto.click(); } }, '📷 +') : null));
   };
   const supprimer = droits ? el('button', { type: 'button', class: 'btn danger', onclick: async () => {
-    const k = await choix('Supprimer la visite du ' + libJour(jour) + ' ?',
-      ms.length + ' phase(s) d\'enregistrement, leurs sons, leurs photos et leurs transcriptions seront supprimés (fichiers mis à la corbeille du Drive).\n\nCette suppression ne peut pas être annulée depuis l\'application.',
-      [{ k: 'oui', l: '🗑 Supprimer la visite', cls: 'danger' }, { k: null, l: 'Annuler' }]);
+    const k = await choix('Supprimer toute la visite du ' + libJour(jour) + ' ?',
+      ms.length + ' enregistrement(s), leurs sons, leurs photos et leurs transcriptions seront supprimés (fichiers mis à la corbeille du Drive).\n\nCette suppression ne peut pas être annulée depuis l\'application.',
+      [{ k: 'oui', l: '🗑 Supprimer toute la visite', cls: 'danger' }, { k: null, l: 'Annuler' }]);
     if (!k) return;
     try {
       for (const l of await QV.all()) if (l.visite === jour) await QV.del(l.id);   // morceaux et photos pas encore envoyés
@@ -2564,7 +2579,7 @@ function ficheVisite(jour, ms) {
       } else toast('Visite supprimée');
       fermerModal(); chargerVisites();
     } catch (e) { toast(e.message, 4500); }
-  } }, '🗑 Supprimer') : null;
+  } }, '🗑 Supprimer la visite') : null;
   ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
     el('label', {}, 'Commentaire', com), okCom,
     el('div', { class: 'row wrap vv-copier' }, copier('resume', 'Résumé'), copier('motamot', 'Mot à mot')),

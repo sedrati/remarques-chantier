@@ -3,7 +3,7 @@
 
 // Version de CE fichier : doit être identique à version.js. Un écart signifie que le téléphone
 // mélange d'anciens et de nouveaux fichiers (cache) : on vide le cache et on recharge une fois.
-const VERSION_CODE = 'v80';
+const VERSION_CODE = 'v81';
 (function verifierCoherence() {
   const vFichier = (String(window.APP_VERSION || '').match(/v\d+/) || [''])[0];
   if (vFichier === VERSION_CODE) { try { sessionStorage.removeItem('rc_rechargement'); } catch (e) { } return; }
@@ -2409,8 +2409,20 @@ const libJour = j => { const d = new Date(j + 'T12:00:00'); return isNaN(d) ? j 
 /* ---- Passages tagués (ouvrage, étage, intervenants, texte) et regroupement Ouvrage > Intervenant > Inspecteur ---- */
 const NON_OUV = 'Ouvrage non précisé', NON_INT = 'Intervenant non précisé';
 // Passages d'un enregistrement (anciennes transcriptions sans tags : un seul passage non classé)
+// Nom d'ouvrage ramené au libellé exact de la cartographie (« Bloc F », « bloc f », « BLOC F » -> libellé du Google Sheet)
+function ouvrageCanon(o) {
+  const c = t => norm(t).replace(/[^A-Z0-9]/g, '');
+  const L = S.ref.ouvrages || [], k = c(o);
+  const t = L.find(x => c(x.libelle) === k) || L.find(x => c(x.code) === k) ||
+    (/^[A-Z]$/.test(k) ? L.find(x => c(x.libelle) === 'BLOC' + k) : null);
+  return t ? t.libelle : o;
+}
 function passagesDe(x) {
-  if (Array.isArray(x.passages)) return x.passages;
+  // un passage qui cite plusieurs ouvrages (« les blocs F et G ») est rangé sous chacun d'eux
+  if (Array.isArray(x.passages)) return x.passages.flatMap(p => {
+    const L = (Array.isArray(p.ouvrages) ? p.ouvrages : []).concat(p.ouvrage ? [p.ouvrage] : []).filter((o, i, t) => o && t.indexOf(o) === i);
+    return L.length ? Array.from(new Set(L.map(ouvrageCanon))).map(o => Object.assign({}, p, { ouvrage: o })) : [Object.assign({}, p, { ouvrage: '' })];
+  });
   const t = x.motamot || x.resume || '';
   return t ? [{ ouvrage: '', etage: '', intervenants: [], texte: t }] : [];
 }
@@ -2423,10 +2435,15 @@ function passagesVisites(ms) {
 }
 // Intervenants concernés par un passage : ceux cités par leur nom, plus tous ceux du métier cité (TYPE),
 // sauf ceux que la cartographie n'affecte pas à l'ouvrage du passage
+// Clé de comparaison d'un TYPE : sans article, accents, ponctuation ni pluriel
+// (« Le maître d'ouvrage » = « Maitre d'ouvrage », « les carreleurs » = « Carreleur »)
+const cleType = t => norm(String(t || '')).replace(/[’`]/g, "'")
+  .replace(/^(LES|LE|LA|L'|UNE|UN|DES|DU|DE LA|DE L'|AU|AUX)\s*/, '')
+  .split(/[^A-Z0-9]+/).filter(Boolean).map(m => m.length > 3 ? m.replace(/[SX]$/, '') : m).join('');
 function intervenantsPassage(p) {
   const noms = new Set(p.intervenants || []), parType = {};
   const ouv = p.ouvrage ? (S.ref.ouvrages || []).find(o => o.libelle === p.ouvrage) : null;
-  const norm2 = t => norm(String(t || '')).replace(/[^A-Z0-9]/g, '');
+  const norm2 = cleType;
   (p.types || []).forEach(t => {
     (S.ref.intervenants || []).filter(i => norm2(i.type) === norm2(t) && (!ouv || (i.ouvrages || []).indexOf(ouv.code) >= 0))
       .forEach(i => { if (!noms.has(i.nom)) { noms.add(i.nom); parType[i.nom] = i.type; } });
@@ -2691,6 +2708,25 @@ function ficheVisite(jour, ms) {
       fermerModal(); chargerVisites();
     } catch (e) { toast(e.message, 4500); }
   } }, '🗑 Supprimer la visite') : null;
+  const aRetr = ms.filter(x => !x.local && estTranscrit(x));
+  const retr = aRetr.length ? el('button', { class: 'btn', onclick: async ev => {
+    const b = ev.currentTarget;
+    if (!navigator.onLine) return toast('La transcription nécessite une connexion réseau');
+    const ok = await choix('Retranscrire la visite', 'Les ' + aRetr.length + ' enregistrement(s) déjà transcrits seront transcrits à nouveau ' +
+      '(utile après un changement des intervenants, des types ou des ouvrages).', [{ k: 'non', l: 'Annuler' }, { k: 'oui', l: 'Retranscrire', cls: 'primary' }]);
+    if (ok !== 'oui') return;
+    b.disabled = true; let n = 0, err = 0;
+    try {
+      for (const x of aRetr) {
+        b.textContent = '↻ ' + (n + err + 1) + ' / ' + aRetr.length + '…';
+        const r = await api('visites_transcribe', { mode: 'tag', ids: [x.id], force: true, max: 1 });
+        n += r.faits; err += r.erreurs;
+      }
+      toast(n + ' enregistrement(s) retranscrit(s)' + (err ? ' — ' + err + ' en échec' : ''), 4000);
+      fermerModal(); await chargerVisites(true);
+      const ms2 = S.visites.filter(x => x.visite === jour); if (ms2.length) ficheVisite(jour, ms2);
+    } catch (e) { toast(e.message, 4500); b.disabled = false; b.textContent = '↻ Retranscrire la visite'; }
+  } }, '↻ Retranscrire la visite') : null;
   const passages = passagesVisites(ms);
   ouvrirModal(el('h3', {}, 'Visite vocale — ' + libJour(jour)),
     el('label', {}, 'Commentaire', com), okCom,
@@ -2699,7 +2735,7 @@ function ficheVisite(jour, ms) {
     ...ms.flatMap((x, k) => [k === 0 || (ms[k - 1].inspecteur || '') !== (x.inspecteur || '')
       ? el('div', { class: 'vv-user' }, x.inspecteur || (x.local ? (S.user ? S.user.nom : '') : '—')) : null, carte(x, k)]).filter(Boolean),
     fichierPhoto,
-    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), supprimer));
+    el('div', { class: 'acts' }, el('button', { class: 'btn', onclick: fermerModal }, '← Retour'), retr, supprimer));
 }
 
 // Transcription en lot de tous les enregistrements non encore transcrits (mode choisi dans la liste déroulante)
